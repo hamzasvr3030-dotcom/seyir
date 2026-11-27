@@ -1,0 +1,319 @@
+package com.seyir.ekran
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings as AS
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+object Ui {
+    var tab by mutableIntStateOf(0)
+    var day by mutableLongStateOf(today())
+    var perms by mutableIntStateOf(0) // izin durumu değişince artar
+    var appSheet by mutableStateOf<String?>(null)
+    var update by mutableStateOf<Updater.Rel?>(null)
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        Store.init(this)
+        handle(intent)
+        setContent {
+            SeyirTheme {
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    if (!Store.s.onboarded || !hasUsageAccess(this@MainActivity)) Onboarding() else Shell()
+                    Ui.appSheet?.let { AppSheet(it) { Ui.appSheet = null } }
+                    Ui.update?.let { UpdateDialog(it) { Ui.update = null } }
+                }
+            }
+        }
+        lifecycleScope.launch {
+            val p = getSharedPreferences("upd", MODE_PRIVATE)
+            if (System.currentTimeMillis() - p.getLong("last", 0) < 6 * 3600_000L) return@launch
+            val r = Updater.check() ?: return@launch
+            p.edit().putLong("last", System.currentTimeMillis()).apply()
+            if (Updater.newer(r.version, Updater.current(this@MainActivity)) && p.getString("skip", null) != r.version) Ui.update = r
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
+    private fun handle(i: Intent?) { i ?: return; if (i.hasExtra("tab")) Ui.tab = i.getIntExtra("tab", 0); if (i.hasExtra("day")) { Ui.day = i.getLongExtra("day", today()); Ui.tab = 0 } }
+
+    override fun onResume() {
+        super.onResume()
+        Ui.perms++
+        if (hasUsageAccess(this)) {
+            MonitorService.start(this); Reports.scheduleDaily(this)
+            lifecycleScope.launch(Dispatchers.Default) { Reports.rollDay(this@MainActivity); Reports.refresh(this@MainActivity) }
+        }
+    }
+}
+
+// ============================ Tanıtım / izinler ============================
+@Composable
+fun Onboarding() {
+    val ctx = LocalContext.current
+    val granted = remember(Ui.perms) { hasUsageAccess(ctx) }
+    Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp)) {
+        Spacer(Modifier.height(30.dp))
+        Box(Modifier.size(84.dp).clip(RoundedCornerShape(26.dp)).background(C.Teal.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Visibility, null, tint = C.Teal, modifier = Modifier.size(44.dp)) }
+        Text("Seyir", fontWeight = FontWeight.Black, fontSize = 38.sp, modifier = Modifier.padding(top = 18.dp))
+        Text("Ekranına ne kadar baktığını gör, nereye gittiğini anla, gerektiğinde dur.", color = Muted, fontSize = 17.sp)
+        Spacer(Modifier.height(24.dp))
+        listOf(
+            Triple(Icons.Rounded.Insights, "Her ekran kapanışında analiz", "Süre, kilit açma, oturum, saat saat dağılım ve yorumlu günlük rapor."),
+            Triple(Icons.Rounded.HourglassBottom, "Uygulama limitleri", "Süre dolunca engel ekranı; istersen ek 5 dakika hakkı."),
+            Triple(Icons.Rounded.CenterFocusStrong, "Odak modu ve uyku vakti", "Seçtiğin uygulamaları belli süre ya da saatlerde kilitle."),
+            Triple(Icons.Rounded.SelfImprovement, "Bilinçli duraklama", "Refleksle açtığın uygulamalardan önce bir nefes."),
+            Triple(Icons.Rounded.Lock, "Tamamen cihazda", "Verilerin telefondan çıkmaz; internet yalnızca güncelleme denetimi için."),
+        ).forEach { (ic, t, d) -> Row(Modifier.padding(vertical = 8.dp)) { Icon(ic, null, tint = C.Teal); Column(Modifier.padding(start = 14.dp)) { Text(t, fontWeight = FontWeight.SemiBold); Text(d, color = Muted, fontSize = 14.sp) } } }
+        Spacer(Modifier.height(20.dp))
+        Card(accent = if (granted) C.Green else C.Amber) {
+            Text(if (granted) "✓ Kullanım erişimi verildi" else "1. Kullanım erişimi gerekli", fontWeight = FontWeight.Bold)
+            Text("Ayarlar'da listeden Seyir'i bul ve \"Kullanım erişimine izin ver\"i aç. Bu izin olmadan ekran süresi okunamaz.", color = Muted, fontSize = 14.sp)
+            if (!granted) Button(onClick = { Perms.usage(ctx) }, Modifier.padding(top = 10.dp)) { Text("Ayarları aç") }
+        }
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = { Store.settings { it.copy(onboarded = true) }; Perms.notifs(ctx); MonitorService.start(ctx) }, enabled = granted, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(18.dp)) {
+            Text("Başla", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        }
+        Text("Diğer izinleri (diğer uygulamaların üzerinde gösterme, bildirim erişimi) Kontrol ve Ayarlar sekmesinden istediğin zaman verebilirsin.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
+    }
+}
+
+object Perms {
+    fun usage(ctx: android.content.Context) = runCatching { ctx.startActivity(Intent(AS.ACTION_USAGE_ACCESS_SETTINGS).setData(Uri.parse("package:${ctx.packageName}"))) }
+        .recoverCatching { ctx.startActivity(Intent(AS.ACTION_USAGE_ACCESS_SETTINGS)) }
+    fun overlay(ctx: android.content.Context) = runCatching { ctx.startActivity(Intent(AS.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }
+    fun notifListener(ctx: android.content.Context) = runCatching { ctx.startActivity(Intent(AS.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+    fun battery(ctx: android.content.Context) = runCatching {
+        @Suppress("BatteryLife") ctx.startActivity(Intent(AS.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
+    }
+    fun notifs(ctx: android.content.Context) { if (Build.VERSION.SDK_INT >= 33 && ctx is ComponentActivity) ctx.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) }
+    fun canOverlay(ctx: android.content.Context) = AS.canDrawOverlays(ctx)
+    fun batteryOk(ctx: android.content.Context) = ctx.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+}
+
+// ============================ Kabuk ============================
+@Composable
+fun Shell() {
+    Scaffold(containerColor = C.Bg, bottomBar = {
+        NavigationBar(containerColor = C.Surface) {
+            listOf(Icons.Rounded.Today to "Bugün", Icons.Rounded.Tune to "Kontrol", Icons.Rounded.AutoStories to "Günlük", Icons.Rounded.Settings to "Ayarlar").forEachIndexed { i, (ic, l) ->
+                NavigationBarItem(Ui.tab == i, { Ui.tab = i; if (i == 0) Ui.day = today() }, { Icon(ic, l) }, label = { Text(l) },
+                    colors = NavigationBarItemDefaults.colors(selectedIconColor = Color(0xFF00201C), indicatorColor = C.Teal, selectedTextColor = C.Teal))
+            }
+        }
+    }) { pad ->
+        Box(Modifier.padding(pad).statusBarsPadding()) {
+            when (Ui.tab) { 0 -> TodayScreen(); 1 -> ControlScreen(); 2 -> JournalScreen(); else -> SettingsScreen() }
+        }
+    }
+}
+
+// ============================ Bugün ============================
+@Composable
+fun TodayScreen() {
+    val ctx = LocalContext.current
+    val day = Ui.day
+    var live by remember(day) { mutableStateOf(Store.report(day)) }
+    var loading by remember(day) { mutableStateOf(false) }
+    val stored = Store.report(day)
+    LaunchedEffect(stored?.updated) { if (stored != null && (live == null || stored.updated > live!!.updated)) live = stored }
+    LaunchedEffect(day) { loading = true; withContext(Dispatchers.Default) { runCatching { Reports.refresh(ctx, day) }.getOrNull() }?.let { live = it }; loading = false }
+    val r = live
+    val s = Store.s
+    var allApps by remember { mutableStateOf(false) }
+    LazyColumn(contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 30.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { Ui.day = day - 1 }) { Icon(Icons.Rounded.ChevronLeft, "Önceki gün") }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(Fmt.dayLabel(day), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    if (day != today()) Text(Fmt.day(day), color = Muted, fontSize = 12.sp)
+                }
+                IconButton(onClick = { Ui.day = day + 1 }, enabled = day < today()) { Icon(Icons.Rounded.ChevronRight, "Sonraki gün") }
+            }
+            PermBanners()
+            if (r == null) { Box(Modifier.fillMaxWidth().padding(60.dp), contentAlignment = Alignment.Center) { if (loading) CircularProgressIndicator() else Text("Bu güne ait veri yok.\nAndroid ayrıntılı olayları yaklaşık bir hafta saklar.", color = Muted, textAlign = TextAlign.Center) } }
+        }
+        if (r != null) {
+            item {
+                val goal = s.goalMin * 60_000L
+                Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                    Ring(if (goal > 0) r.screenMs.toFloat() / goal else 0f, 220.dp, 16.dp, if (goal > 0 && r.screenMs > goal) C.Amber else C.Teal) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("ekran süresi", color = Muted, fontSize = 12.sp)
+                            Text(Fmt.dur(r.screenMs), fontWeight = FontWeight.Black, fontSize = 30.sp)
+                            if (goal > 0) Text(if (r.screenMs <= goal) "hedefe ${Fmt.dur(goal - r.screenMs)}" else "${Fmt.dur(r.screenMs - goal)} fazla", color = if (r.screenMs <= goal) C.Teal else C.Amber, fontSize = 13.sp)
+                            Text("uygulamalarda ${Fmt.dur(r.appMs)}", color = Muted, fontSize = 11.sp)
+                        }
+                    }
+                }
+                val y = Store.report(day - 1)
+                if (y != null && y.screenMs > 0) { val p = Fmt.pct(r.screenMs, y.screenMs); Text((if (p >= 0) "▲ %$p" else "▼ %${-p}") + " dünden" + if (day == today()) " (günün tamamıyla)" else "", color = if (p > 0) C.Amber else C.Green, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Tile("${r.unlocks}", "kilit açma", Icons.Rounded.LockOpen, C.Indigo, Modifier.weight(1f))
+                    Tile("${r.sessions.size}", "oturum", Icons.Rounded.PhoneAndroid, C.Teal, Modifier.weight(1f))
+                    Tile(r.longest?.let { Fmt.short(it.ms) } ?: "–", "en uzun", Icons.Rounded.Timer, C.Amber, Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Tile(r.firstUse?.let { Fmt.time(it) } ?: "–", "ilk kullanım", Icons.Rounded.WbSunny, C.Sky, Modifier.weight(1f))
+                    Tile(if (notifAccess(ctx)) "${r.notifs}" else "–", "bildirim", Icons.Rounded.Notifications, C.Pink, Modifier.weight(1f))
+                    Tile(Fmt.short(r.nightMs), "gece (00–06)", Icons.Rounded.Bedtime, C.Indigo, Modifier.weight(1f))
+                }
+                if (r.blocked + r.pauses + r.focusMin > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Tile("${r.blocked}", "engellendi", Icons.Rounded.Block, C.Red, Modifier.weight(1f))
+                        Tile("${r.pauses}", "duraklama", Icons.Rounded.SelfImprovement, C.Teal, Modifier.weight(1f))
+                        Tile(Fmt.short(r.focusMin * 60_000L), "odak", Icons.Rounded.CenterFocusStrong, C.Indigo, Modifier.weight(1f))
+                    }
+                }
+                Section("Saat saat")
+                Card { Columns(r.hourly, (0..23).map { if (it % 6 == 0) "%02d".format(it) else "" }, C.Teal, 110.dp, highlight = if (day == today()) java.time.LocalTime.now().hour else -1) }
+                Section("Günün analizi", if (day == today()) "Yenile" else null) { Ui.day = today(); MonitorService.refresh(ctx) }
+                Card(accent = C.Teal) {
+                    Text(rich(r.text.ifBlank { "Analiz ekran kapandığında yazılır." }), color = C.Ink.copy(alpha = 0.85f), fontSize = 15.sp, lineHeight = 22.sp)
+                    Text("Son güncelleme ${Fmt.time(r.updated)}" + if (r.final) " · gün kapandı" else "", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp))
+                }
+                Section("Uygulamalar", if (r.apps.size > 8) (if (allApps) "Daha az" else "Tümü (${r.apps.size})") else null) { allApps = !allApps }
+            }
+            items(if (allApps) r.apps else r.apps.take(8), key = { it.pkg }) { a -> AppRow(a, r.apps.firstOrNull()?.ms ?: 1) }
+            item {
+                if (r.sessions.isNotEmpty()) {
+                    Section("Oturumlar (son 12)")
+                    Card(pad = 4.dp) {
+                        r.sessions.takeLast(12).reversed().forEach { se ->
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("${Fmt.time(se.start)} – ${Fmt.time(se.end)}", fontSize = 14.sp, modifier = Modifier.width(110.dp))
+                                Text(Fmt.dur(se.ms), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.width(72.dp))
+                                se.top?.let { AppIcon(it, 20.dp); Text("  " + Apps.label(ctx, it), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AppRow(a: AppUse, max: Long) {
+    val ctx = LocalContext.current
+    val rule = Store.rule(a.pkg)
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { Ui.appSheet = a.pkg }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        AppIcon(a.pkg, 40.dp)
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(Apps.label(ctx, a.pkg), fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f, false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (rule?.limitMin ?: 0 > 0) Icon(Icons.Rounded.HourglassBottom, "Limit", tint = C.Amber, modifier = Modifier.padding(start = 4.dp).size(14.dp))
+                if (rule?.pause == true) Icon(Icons.Rounded.SelfImprovement, "Duraklama", tint = C.Teal, modifier = Modifier.padding(start = 4.dp).size(14.dp))
+                if (rule?.focus == true) Icon(Icons.Rounded.CenterFocusStrong, "Odak", tint = C.Indigo, modifier = Modifier.padding(start = 4.dp).size(14.dp))
+            }
+            Spacer(Modifier.height(4.dp))
+            val lim = (rule?.limitMin ?: 0) * 60_000L
+            Bar(if (lim > 0) a.ms.toFloat() / lim else a.ms.toFloat() / max, if (lim > 0 && a.ms >= lim) C.Red else if (lim > 0) C.Amber else C.Teal)
+            Text("${a.launches} açılış" + (if (a.notifs > 0) " · ${a.notifs} bildirim" else "") + (if (lim > 0) " · limit ${Fmt.dur(lim)}" else ""), color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
+        }
+        Text(Fmt.dur(a.ms), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp))
+    }
+}
+
+@Composable
+fun PermBanners() {
+    val ctx = LocalContext.current
+    val p = Ui.perms
+    val overlay = remember(p) { Perms.canOverlay(ctx) }
+    val battery = remember(p) { Perms.batteryOk(ctx) }
+    val needOverlay = Store.data.rules.isNotEmpty() || Store.s.bedtimeOn
+    if (needOverlay && !overlay) Card(Modifier.fillMaxWidth().padding(top = 8.dp), accent = C.Amber, onClick = { Perms.overlay(ctx) }) {
+        Text("⚠ Engelleme için izin gerekli", fontWeight = FontWeight.SemiBold)
+        Text("Limit, odak ve duraklama ekranlarının çıkabilmesi için \"Diğer uygulamaların üzerinde göster\" iznini ver. Dokun →", color = Muted, fontSize = 13.sp)
+    }
+    if (!battery && Store.s.monitor) Card(Modifier.fillMaxWidth().padding(top = 8.dp), accent = C.Indigo, onClick = { Perms.battery(ctx) }) {
+        Text("Arka planda kesintisiz çalışsın", fontWeight = FontWeight.SemiBold)
+        Text("Pil optimizasyonundan muaf tutarsan sistem Seyir'i kapatmaz. Dokun →", color = Muted, fontSize = 13.sp)
+    }
+}
+
+// ============================ Uygulama ayrıntısı ============================
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppSheet(pkg: String, dismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val rule = Store.rule(pkg) ?: AppRule(pkg)
+    val hist = (today() - 13..today()).map { d -> Store.report(d)?.apps?.firstOrNull { it.pkg == pkg }?.ms ?: 0L }
+    var limitDlg by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = dismiss, containerColor = C.Surface) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 30.dp).verticalScroll(rememberScrollState())) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AppIcon(pkg, 52.dp)
+                Column(Modifier.padding(start = 14.dp)) { Text(Apps.label(ctx, pkg), fontWeight = FontWeight.Bold, fontSize = 20.sp); Text(Apps.categoryName(Apps.info(ctx, pkg).category), color = Muted) }
+            }
+            Section("Son 14 gün")
+            Columns(hist, (today() - 13..today()).map { Fmt.dow(it, true).take(2) }, C.Teal, 100.dp, goal = rule.limitMin * 60_000L)
+            val week = hist.takeLast(7).filter { it > 0 }
+            Text("Günlük ortalama ${Fmt.dur(if (week.isNotEmpty()) week.sum() / week.size else 0)} · 14 günde toplam ${Fmt.dur(hist.sum())}", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            Section("Kurallar")
+            Card(pad = 0.dp) {
+                SettingRow(Icons.Rounded.HourglassBottom, "Günlük limit", if (rule.limitMin > 0) Fmt.dur(rule.limitMin * 60_000L) else "Yok", C.Amber) { limitDlg = true }
+                Toggle(Icons.Rounded.SelfImprovement, "Bilinçli duraklama", "Açmadan önce ${Store.s.pauseSec} sn nefes", rule.pause) { Store.setRule(rule.copy(pause = it)) }
+                Toggle(Icons.Rounded.CenterFocusStrong, "Odak modunda engelle", null, rule.focus, C.Indigo) { Store.setRule(rule.copy(focus = it)) }
+                Toggle(Icons.Rounded.Bedtime, "Uyku vaktinde engelle", if (Store.s.bedtimeOn) "${Fmt.hm(Store.s.bedFrom)}–${Fmt.hm(Store.s.bedTo)}" else "Uyku vakti kapalı", rule.bedtime, C.Sky) { Store.setRule(rule.copy(bedtime = it)) }
+            }
+            TextButton(onClick = { Apps.open(ctx, pkg) }, Modifier.padding(top = 8.dp)) { Text("Uygulamayı aç") }
+        }
+    }
+    if (limitDlg) LimitDialog(rule.limitMin, { limitDlg = false }) { Store.setRule(rule.copy(limitMin = it)); Analyzer.todayUse(ctx, true) }
+}
+
+@Composable
+fun LimitDialog(cur: Int, dismiss: () -> Unit, onSet: (Int) -> Unit) {
+    var v by remember { mutableIntStateOf(if (cur > 0) cur else 30) }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Günlük limit") },
+        text = { Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(Fmt.dur(v * 60_000L), fontWeight = FontWeight.Black, fontSize = 30.sp)
+            Slider(v.toFloat(), { v = (it / 5).toInt() * 5 }, valueRange = 5f..240f)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(15, 30, 60, 90, 120).forEach { m -> Chip("$m", v == m) { v = m } } }
+        } },
+        confirmButton = { TextButton(onClick = { onSet(v); dismiss() }) { Text("Kaydet") } },
+        dismissButton = { Row { if (cur > 0) TextButton(onClick = { onSet(0); dismiss() }) { Text("Limiti kaldır", color = C.Red) }; TextButton(onClick = dismiss) { Text("Vazgeç") } } })
+}
