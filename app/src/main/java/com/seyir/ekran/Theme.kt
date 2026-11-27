@@ -45,7 +45,9 @@ val Muted get() = C.Muted
 fun SeyirTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = darkColorScheme(primary = C.Teal, onPrimary = Color(0xFF00201C), secondary = C.Indigo, background = C.Bg, surface = C.Surface,
         surfaceVariant = C.Surface2, onSurface = C.Ink, onBackground = C.Ink, onSurfaceVariant = C.Muted, outline = C.Line, error = C.Red,
-        surfaceContainer = C.Surface, surfaceContainerHigh = C.Surface2, surfaceContainerHighest = C.Surface2, surfaceContainerLow = C.Surface), content = content)
+        surfaceContainer = C.Surface, surfaceContainerHigh = C.Surface2, surfaceContainerHighest = C.Surface2, surfaceContainerLow = C.Surface)) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides C.Ink, content = content)
+    }
 }
 
 @Composable
