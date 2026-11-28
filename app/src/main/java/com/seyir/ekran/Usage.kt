@@ -56,8 +56,18 @@ object Apps {
         ApplicationInfo.CATEGORY_AUDIO -> "Müzik"; ApplicationInfo.CATEGORY_NEWS -> "Haber"; ApplicationInfo.CATEGORY_PRODUCTIVITY -> "Verimlilik"
         ApplicationInfo.CATEGORY_IMAGE -> "Fotoğraf"; ApplicationInfo.CATEGORY_MAPS -> "Harita"; else -> "Diğer"
     }
-    /** Dikkat dağıtıcı sayılan kategoriler (öneri için). */
-    fun distracting(ctx: Context, pkg: String) = info(ctx, pkg).category in setOf(ApplicationInfo.CATEGORY_SOCIAL, ApplicationInfo.CATEGORY_GAME, ApplicationInfo.CATEGORY_VIDEO, ApplicationInfo.CATEGORY_NEWS)
+    /** Kullanıcının seçtiği ya da sistemin bildirdiği kategori adı. */
+    fun cat(ctx: Context, pkg: String): String = Store.s.catOf[pkg] ?: guess(pkg) ?: categoryName(info(ctx, pkg).category)
+    private fun guess(pkg: String): String? = when {
+        listOf("instagram", "facebook", "twitter", "com.x.", "tiktok", "musically", "snapchat", "reddit", "threads", "pinterest", "linkedin", "tumblr").any { it in pkg } -> "Sosyal"
+        listOf("youtube", "netflix", "twitch", "disney", "primevideo", "mubi", "blutv", "exxen", "gain", "perde.oynatici").any { it in pkg } -> "Video"
+        listOf("whatsapp", "telegram", "signal", "discord", "messenger", "bip", "mms", "messaging").any { it in pkg } -> "Mesaj"
+        else -> null
+    }
+    val CATS = listOf("Sosyal", "Video", "Oyun", "Mesaj", "Haber", "Müzik", "Fotoğraf", "Verimlilik", "Harita", "Diğer")
+    val DISTRACTING = setOf("Sosyal", "Video", "Oyun", "Haber")
+    /** Dikkat dağıtıcı sayılan kategoriler (öneri ve sarmal tespiti için). */
+    fun distracting(ctx: Context, pkg: String) = cat(ctx, pkg) in DISTRACTING
 
     fun homes(ctx: Context): Set<String> = homes ?: ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
         .map { it.activityInfo.packageName }.toSet().plus(setOf("com.android.systemui", ctx.packageName)).also { homes = it }
@@ -98,11 +108,15 @@ object Analyzer {
         val s = dayStart(day); val e = dayStart(day + 1)
         val end = minOf(e, now())
         val evs = events(ctx, s - 6 * 3600_000L, end)
-        return build(day, s, end, e, evs, { Apps.ignored(ctx, it) }, daily)
+        return build(day, s, end, e, evs, { Apps.ignored(ctx, it) }, daily) { Apps.distracting(ctx, it) }
     }
 
     /** Saf hesap (birim testlenebilir). */
-    fun build(day: Long, s: Long, end: Long, dayEnd: Long, evs: List<Ev>, ignored: (String) -> Boolean, daily: Daily? = null): DayReport {
+    fun build(day: Long, s: Long, end: Long, dayEnd: Long, evs: List<Ev>, ignored: (String) -> Boolean, daily: Daily? = null, distracting: (String) -> Boolean = { false }): DayReport {
+        data class Seg(val pkg: String, val a: Long, val b: Long, val sess: Int)
+        val segs = ArrayList<Seg>(); var sessNo = 0
+        val notifAt: Map<String, List<Long>> = daily?.notifLog?.groupBy({ it.pkg }, { it.t }) ?: emptyMap()
+        val triggers = HashMap<String, Int>()
         val appMs = HashMap<String, Long>(); val launches = HashMap<String, Int>()
         val hourly = LongArray(24); val sessions = ArrayList<Session>()
         var unlocks = 0; var pickups = 0
@@ -115,6 +129,7 @@ object Analyzer {
             if (y <= x || ignored(pkg)) return
             val d = minOf(y - x, 4 * 3600_000L)
             appMs[pkg] = (appMs[pkg] ?: 0) + d; sessApps[pkg] = (sessApps[pkg] ?: 0) + d
+            segs += Seg(pkg, x, x + d, sessNo)
         }
         fun closeFg(t: Long) { fg?.let { addApp(it, fgSince, t) }; fg = null }
         fun addSession(a: Long, b: Long) {
@@ -138,11 +153,17 @@ object Analyzer {
                 RESUMED -> {
                     if (screenOn == null) { screenOn = t; if (t >= s) pickups++ }
                     if (fg != ev.pkg) { closeFg(t); fg = ev.pkg; fgSince = t }
-                    if (lastPkg != ev.pkg) { if (t >= s && !ignored(ev.pkg)) launches[ev.pkg] = (launches[ev.pkg] ?: 0) + 1; lastPkg = ev.pkg }
+                    if (lastPkg != ev.pkg) {
+                        if (t >= s && !ignored(ev.pkg)) {
+                            launches[ev.pkg] = (launches[ev.pkg] ?: 0) + 1
+                            if (notifAt[ev.pkg]?.any { it in (t - 10_000)..t } == true) triggers[ev.pkg] = (triggers[ev.pkg] ?: 0) + 1
+                        }
+                        lastPkg = ev.pkg
+                    }
                 }
                 PAUSED, STOPPED -> if (fg == ev.pkg) closeFg(t)
                 SCREEN_ON -> { if (screenOn == null) { screenOn = t; if (t >= s) pickups++ } }
-                SCREEN_OFF, SHUTDOWN -> { closeFg(t); screenOn?.let { addSession(it, t) }; screenOn = null; lastPkg = null }
+                SCREEN_OFF, SHUTDOWN -> { closeFg(t); screenOn?.let { addSession(it, t) }; screenOn = null; lastPkg = null; sessNo++ }
                 UNLOCK -> if (t >= s) unlocks++
             }
         }
@@ -154,18 +175,40 @@ object Analyzer {
         val apps = (appMs.keys + notifs.keys).distinct().map { AppUse(it, appMs[it] ?: 0, launches[it] ?: 0, notifs[it] ?: 0) }
             .filter { it.ms > 0 || it.notifs > 0 }.sortedByDescending { it.ms }
         val night = (0..5).sumOf { hourly[it] }
+        // sarmal: aynı oturumda, aralarında en fazla 90 sn olan dikkat dağıtıcı uygulama geçişleri
+        val spirals = ArrayList<Spiral>()
+        var run = ArrayList<Seg>()
+        fun closeRun() {
+            if (run.isNotEmpty()) {
+                val chain = ArrayList<String>(); run.forEach { if (chain.lastOrNull() != it.pkg) chain += it.pkg }
+                val a = run.first().a; val b = run.last().b
+                if (chain.size >= 3 && chain.distinct().size >= 2 && b - a >= 5 * 60_000L) spirals += Spiral(a, b, chain)
+            }
+            run = ArrayList()
+        }
+        for (g in segs) {
+            if (!distracting(g.pkg)) { if (g.b - g.a > 60_000) closeRun(); continue }
+            val l = run.lastOrNull()
+            if (l != null && (l.sess != g.sess || g.a - l.b > 90_000)) closeRun()
+            run += g
+        }
+        closeRun()
         return DayReport(day, screen, appMs.values.sum(), unlocks, pickups, sessions, apps, hourly.toList(), night, first, last,
-            notifs.values.sum(), daily?.blocked?.values?.sum() ?: 0, daily?.pauses?.values?.sum() ?: 0, 0, "", now(), end >= dayEnd)
+            notifs.values.sum(), daily?.blocked?.values?.sum() ?: 0, daily?.pauses?.values?.sum() ?: 0, 0, "", now(), end >= dayEnd,
+            spirals = spirals, triggers = triggers, intents = daily?.intents ?: emptyMap())
     }
 
     /** Bugün bir uygulamada geçen süre (limit denetimi için, ~30 sn önbellekli). */
-    private var cacheAt = 0L; private var cache: Map<String, Long> = emptyMap(); private var cacheDay = 0L
+    private var cacheAt = 0L; private var cache: Map<String, Long> = emptyMap(); private var cacheDay = 0L; private var launchCache: Map<String, Int> = emptyMap()
     @Synchronized fun todayUse(ctx: Context, force: Boolean = false): Map<String, Long> {
         if (force || now() - cacheAt > 30_000 || cacheDay != today()) {
-            cache = compute(ctx, today()).apps.associate { it.pkg to it.ms }; cacheAt = now(); cacheDay = today()
+            val apps = compute(ctx, today()).apps
+            cache = apps.associate { it.pkg to it.ms }; launchCache = apps.associate { it.pkg to it.launches }; cacheAt = now(); cacheDay = today()
         }
         return cache
     }
+    /** Bugünkü açılış sayıları (açılış limiti için). */
+    @Synchronized fun todayLaunches(ctx: Context): Map<String, Int> { todayUse(ctx); return launchCache }
 }
 
 // ============================ Yazılı analiz ============================
@@ -181,8 +224,9 @@ object Insight {
         if (y != null && y.screenMs > 0) { val p = Fmt.pct(r.screenMs, y.screenMs); sb.append(when { p > 5 -> " — dünden %$p fazla"; p < -5 -> " — dünden %${-p} az 👏"; else -> " — dünle hemen hemen aynı" }) }
         sb.append(". ")
         if (avg > 0) { val p = Fmt.pct(r.screenMs, avg); if (kotlin.math.abs(p) >= 10) sb.append("Son 7 günlük ortalamanın (${Fmt.dur(avg)}) %${kotlin.math.abs(p)} ${if (p > 0) "üstündesin" else "altındasın"}. ") }
-        val goal = s.goalMin * 60_000L
-        if (s.goalMin > 0) sb.append(if (r.screenMs <= goal) "Günlük ${Fmt.dur(goal)} hedefinin içindesin ✓. " else "Günlük hedefini **${Fmt.dur(r.screenMs - goal)}** aştın. ")
+        val gm = if (r.goalMin > 0) r.goalMin else Goal.current(s)
+        val goal = gm * 60_000L
+        if (gm > 0) sb.append(if (r.screenMs <= goal) "Günlük ${Fmt.dur(goal)} hedefinin içindesin ✓. " else "Günlük hedefini **${Fmt.dur(r.screenMs - goal)}** aştın. ")
         sb.append("\n\n")
         sb.append("Telefonu **${r.unlocks} kez** açtın")
         val awakeH = ((r.lastUse ?: 0) - (r.firstUse ?: 0)) / 3600_000.0
@@ -206,6 +250,10 @@ object Insight {
         if (focusMin > 0) sb.append("${Fmt.dur(focusMin * 60_000L)} odak modunda kaldın. ")
         if (r.blocked > 0) sb.append("Seyir ${r.blocked} kez seni durdurdu. ")
         if (r.pauses > 0) sb.append("${r.pauses} kez açmadan önce duraksadın. ")
+        if (r.score >= 0) sb.append("Odak puanın **${r.score}** (${Score.label(r.score)}). ")
+        r.spirals.maxByOrNull { it.ms }?.let { sp -> sb.append("En uzun sarmal ${Fmt.time(sp.start)}'ta: ${sp.chain.take(4).joinToString(" → ") { Apps.label(ctx, it) }} (${Fmt.dur(sp.ms)}). ") }
+        if (r.launches > 0 && r.triggered > 0) sb.append("${r.launches} açılışın ${r.triggered}'i bir bildirimle başladı. ")
+        r.intents.maxByOrNull { it.value }?.takeIf { it.value >= 2 }?.let { sb.append("${Narrative.intentWhy(it.key)} ${it.value} kez uygulama açtın. ") }
         // öneriler
         val tips = mutableListOf<String>()
         if (r.nightMs > 20 * 60_000) tips += "Gece 00:00–06:00 arasında ${Fmt.dur(r.nightMs)} ekrandaydın; uyku vakti modunu açmak uykunu korur."
@@ -243,6 +291,14 @@ object Insight {
             Badge("🔓", "Az dokunuş", "Bir günü 40'tan az kilit açmayla bitir", r.any { it.final && it.unlocks in 1..39 }),
             Badge("📵", "Dijital detoks", "Bir günü 1 saatten az ekranla bitir", r.any { it.final && it.screenMs in 1..3600_000L }),
             Badge("⏸", "Bilinçli seçim", "Bilinçli duraklama ekranını 10 kez gör", d.reports.sumOf { it.pauses } >= 10),
+            // 2.0
+            Badge("🌅", "Telefonsuz sabah", "Uyandıktan sonraki ilk saati telefonsuz geçir", r.any { it.final && (it.firstUse ?: 0) >= dayStart(it.day) + (d.settings.bedTo + 60) * 60_000L }),
+            Badge("🔕", "Bildirimsiz gün", "Bir günü hiç bildirim almadan bitir", r.any { it.final && it.notifs == 0 && it.screenMs > 30 * 60_000 } && d.settings.muted.isNotEmpty()),
+            Badge("🌊", "Sarmalsız hafta", "7 gün boyunca hiç sarmala kapılma", r.filter { it.final }.sortedBy { it.day }.windowed(7).any { w -> w.last().day - w.first().day == 6L && w.all { it.spirals.isEmpty() } }),
+            Badge("💯", "Odak puanı 90", "Bir günü 90 ve üstü odak puanıyla bitir", r.any { it.final && it.score >= 90 }),
+            Badge("⚔", "Meydan okuyan", "Bir meydan okumayı tamamla", d.challenges.any { it.result == 1 }),
+            Badge("⏳", "10 saat kazandın", "Ölçütünün altında kalarak 10 saat kazan", d.settings.baselineMs > 0 && r.sumOf { (d.settings.baselineMs - it.screenMs).coerceAtLeast(0) } >= 36_000_000L),
+            Badge("📉", "Kademeli iniş", "Kademeli azaltmayı 4 hafta sürdür", d.settings.taperOn && d.settings.taperStart > 0 && today() - dayOf(d.settings.taperStart) >= 28),
         )
     }
 }

@@ -16,9 +16,13 @@ fun today(): Long = LocalDate.now().toEpochDay()
 fun now(): Long = System.currentTimeMillis()
 fun dayStart(day: Long): Long = LocalDate.ofEpochDay(day).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 fun dayOf(ms: Long): Long = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+fun minuteOfDay(ms: Long = now()): Int = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalTime().let { it.hour * 60 + it.minute }
 
 @Serializable data class AppUse(val pkg: String, val ms: Long, val launches: Int, val notifs: Int = 0)
 @Serializable data class Session(val start: Long, val end: Long, val top: String? = null) { val ms get() = end - start }
+/** Arka arkaya geçilen dikkat dağıtıcı uygulama zinciri. */
+@Serializable data class Spiral(val start: Long, val end: Long, val chain: List<String>) { val ms get() = end - start }
+@Serializable data class NotifEv(val t: Long, val pkg: String)
 
 @Serializable
 data class DayReport(
@@ -42,8 +46,19 @@ data class DayReport(
     val text: String = "",
     val updated: Long = 0,
     val final: Boolean = false,
+    // 2.0
+    val spirals: List<Spiral> = emptyList(),
+    /** paket → bildirimden sonraki 10 sn içinde yapılan açılış sayısı */
+    val triggers: Map<String, Int> = emptyMap(),
+    /** niyet → sayısı (duraklama ekranında seçilen) */
+    val intents: Map<String, Int> = emptyMap(),
+    val score: Int = -1,
+    val goalMin: Int = 0,
 ) {
     val longest: Session? get() = sessions.maxByOrNull { it.ms }
+    val launches: Int get() = apps.sumOf { it.launches }
+    val triggered: Int get() = triggers.values.sum()
+    val spiralMs: Long get() = spirals.sumOf { it.ms }
 }
 
 @Serializable
@@ -57,9 +72,31 @@ data class AppRule(
     val focus: Boolean = false,
     /** uyku vaktinde engellenir */
     val bedtime: Boolean = false,
-) { val empty get() = limitMin == 0 && !pause && !focus && !bedtime }
+    /** günlük en fazla açılış, 0 = yok */
+    val openLimit: Int = 0,
+) { val empty get() = limitMin == 0 && !pause && !focus && !bedtime && openLimit == 0 }
 
-@Serializable data class FocusLog(val start: Long, val planned: Int, val actual: Int, val blocked: Int)
+@Serializable data class FocusLog(val start: Long, val planned: Int, val actual: Int, val blocked: Int, val source: String = "")
+
+/** Bağlama duyarlı profil: saat, gün ve Wi-Fi ağına göre kendiliğinden devreye girer. */
+@Serializable
+data class Profile(
+    val id: Long,
+    val name: String,
+    val emoji: String,
+    /** 1 = Pazartesi … 7 = Pazar */
+    val days: List<Int> = (1..7).toList(),
+    val from: Int = 9 * 60,
+    val to: Int = 17 * 60,
+    /** boş = her ağ; dolu = yalnızca bu Wi-Fi'ye bağlıyken */
+    val ssid: String = "",
+    val blockCats: List<String> = emptyList(),
+    val blockPkgs: List<String> = emptyList(),
+    val gray: Boolean = false,
+    val enabled: Boolean = true,
+)
+
+@Serializable data class ChallengeRun(val id: String, val start: Long, val result: Int = 0 /* 0 sürüyor, 1 başarı, -1 bozuldu */, val ended: Long = 0)
 
 @Serializable
 data class Settings(
@@ -72,11 +109,33 @@ data class Settings(
     val liveNotif: Boolean = true,
     val strict: Boolean = false,
     val maxExtra: Int = 3,
-    val pauseSec: Int = 6,
+    val pauseSec: Int = 12,
     val bedtimeOn: Boolean = false,
     val bedFrom: Int = 23 * 60,
     val bedTo: Int = 7 * 60,
     val unlockGoal: Int = 0,
+    // 2.0
+    val profiles: List<Profile> = emptyList(),
+    /** kategori → günlük toplam limit (dk) */
+    val catLimits: Map<String, Int> = emptyMap(),
+    /** paket → kullanıcının seçtiği kategori */
+    val catOf: Map<String, String> = emptyMap(),
+    val taperOn: Boolean = false,
+    val taperPct: Int = 10,
+    val taperStart: Long = 0,
+    val taperBase: Int = 180,
+    val taperFloor: Int = 60,
+    /** arkadaş kilidi: PIN'in tuzlu SHA-256 özeti; boş = kapalı */
+    val friendPin: String = "",
+    val friendSalt: String = "",
+    /** paket → bildirimlerin susturulduğu son an */
+    val muted: Map<String, Long> = emptyMap(),
+    /** kazanılan zaman için başlangıç ortalaması (ms/gün) */
+    val baselineMs: Long = 0,
+    val rotaFocus: Boolean = true,
+    val appLock: Boolean = false,
+    val reduceMotion: Boolean = false,
+    val ecoTheme: Boolean = true,
 )
 
 /** Günlük sayaçlar (gün değişince rapora işlenip sıfırlanır). */
@@ -88,6 +147,9 @@ data class Daily(
     val pauses: Map<String, Int> = emptyMap(),
     val notifs: Map<String, Int> = emptyMap(),
     val warned: List<String> = emptyList(),
+    // 2.0
+    val notifLog: List<NotifEv> = emptyList(),
+    val intents: Map<String, Int> = emptyMap(),
 )
 
 @Serializable
@@ -102,6 +164,13 @@ data class SeyirData(
     val bedSnoozeUntil: Long = 0,
     val daily: Daily = Daily(),
     val reports: List<DayReport> = emptyList(),
+    // 2.0
+    val focusSource: String = "",
+    val challenges: List<ChallengeRun> = emptyList(),
+    /** Seyir'in gri ekranı açıp açmadığı (kapatırken yalnızca kendi açtığını kapatır) */
+    val grayByUs: Boolean = false,
+    /** paket → ertelenmiş duraklama bitişi */
+    val pauseSnooze: Map<String, Long> = emptyMap(),
 )
 
 val SJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
@@ -125,6 +194,9 @@ object Store {
         io.execute { write(snap) }
     }
 
+    /** Kasa geri yüklemesi: bütün veriyi değiştirir ve hemen diske yazar. */
+    @Synchronized fun replace(d: SeyirData) { data = d; write(d) }
+
     private fun write(d: SeyirData) {
         runCatching {
             val tmp = File(file.path + ".tmp")
@@ -147,14 +219,17 @@ object Store {
     }
 
     private fun daily(d: SeyirData) = if (d.daily.day == today()) d.daily else Daily()
-    fun countNotif(pkg: String) = update { d -> val x = daily(d); d.copy(daily = x.copy(notifs = x.notifs + (pkg to (x.notifs[pkg] ?: 0) + 1))) }
+    fun countNotif(pkg: String) = update { d -> val x = daily(d); d.copy(daily = x.copy(notifs = x.notifs + (pkg to (x.notifs[pkg] ?: 0) + 1), notifLog = (x.notifLog + NotifEv(now(), pkg)).takeLast(800))) }
     fun countBlock(pkg: String, pause: Boolean) = update { d ->
         val x = daily(d)
         val nd = if (pause) x.copy(pauses = x.pauses + (pkg to (x.pauses[pkg] ?: 0) + 1)) else x.copy(blocked = x.blocked + (pkg to (x.blocked[pkg] ?: 0) + 1))
         d.copy(daily = nd, focusBlocked = if (!pause && d.focusUntil > now()) d.focusBlocked + 1 else d.focusBlocked)
     }
-    fun grantExtra(pkg: String) = update { d -> val x = daily(d); d.copy(daily = x.copy(extra = x.extra + (pkg to (x.extra[pkg] ?: 0) + 1))) }
-    fun extraUsed(pkg: String) = data.daily.takeIf { it.day == today() }?.extra?.get(pkg) ?: 0
+    fun countIntent(k: String) = update { d -> val x = daily(d); d.copy(daily = x.copy(intents = x.intents + (k to (x.intents[k] ?: 0) + 1))) }
+    fun grantExtra(key: String, n: Int = 1) = update { d -> val x = daily(d); d.copy(daily = x.copy(extra = x.extra + (key to (x.extra[key] ?: 0) + n))) }
+    fun extraUsed(key: String) = data.daily.takeIf { it.day == today() }?.extra?.get(key) ?: 0
+    /** Bugün bütün uygulamalarda kullanılan ek hak sayısı. */
+    fun extraTotal() = data.daily.takeIf { it.day == today() }?.extra?.filterKeys { !it.startsWith("friend:") }?.values?.sum() ?: 0
     fun warn(key: String): Boolean {
         if (data.daily.day == today() && key in data.daily.warned) return false
         update { d -> val x = daily(d); d.copy(daily = x.copy(warned = x.warned + key)) }; return true
@@ -162,17 +237,18 @@ object Store {
 
     // ---------- odak ----------
     val focusActive get() = data.focusUntil > now()
-    fun startFocus(min: Int) = update { it.copy(focusStart = now(), focusUntil = now() + min * 60_000L, focusPlanned = min, focusBlocked = 0) }
+    fun startFocus(min: Int, source: String = "") = update { it.copy(focusStart = now(), focusUntil = now() + min * 60_000L, focusPlanned = min, focusBlocked = 0, focusSource = source) }
     fun endFocus() = update { d ->
         if (d.focusStart == 0L) return@update d
         val actual = ((minOf(now(), d.focusUntil) - d.focusStart) / 60_000).toInt().coerceAtLeast(0)
-        d.copy(focusUntil = 0, focusStart = 0, focusLogs = (d.focusLogs + FocusLog(d.focusStart, d.focusPlanned, actual, d.focusBlocked)).takeLast(500))
+        d.copy(focusUntil = 0, focusStart = 0, focusSource = "", focusLogs = (d.focusLogs + FocusLog(d.focusStart, d.focusPlanned, actual, d.focusBlocked, d.focusSource)).takeLast(500))
     }
+
+    fun inWindow(from: Int, to: Int, m: Int = minuteOfDay()) = if (from <= to) m in from until to else m >= from || m < to
 
     fun bedtimeActive(): Boolean {
         val s = s; if (!s.bedtimeOn || now() < data.bedSnoozeUntil) return false
-        val m = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
-        return if (s.bedFrom <= s.bedTo) m in s.bedFrom until s.bedTo else m >= s.bedFrom || m < s.bedTo
+        return inWindow(s.bedFrom, s.bedTo)
     }
 
     fun focusMinOn(day: Long) = data.focusLogs.filter { dayOf(it.start) == day }.sumOf { it.actual } +

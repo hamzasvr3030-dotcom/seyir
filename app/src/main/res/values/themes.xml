@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#FF070B12</color>
-    <string name="widget_desc">Bugünkü ekran süresi, kilit açma ve hedef</string>
+    <color name="bg">#FF05111B</color>
+    <string name="widget_desc">Kalan süre, odak puanı ve etkin profil</string>
     <style name="Theme.Seyir" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

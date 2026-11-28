@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
-    private fun handle(i: Intent?) { i ?: return; if (i.hasExtra("tab")) Ui.tab = i.getIntExtra("tab", 0); if (i.hasExtra("day")) { Ui.day = i.getLongExtra("day", today()); Ui.tab = 0 } }
+    private fun handle(i: Intent?) { i ?: return; if (i.hasExtra("tab")) Ui.tab = i.getIntExtra("tab", 0); if (i.hasExtra("day")) { Ui.day = i.getLongExtra("day", today()); if (Ui.tab != 1) Ui.tab = 0 } }
 
     override fun onResume() {
         super.onResume()
@@ -92,8 +92,8 @@ fun Onboarding() {
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp)) {
         Spacer(Modifier.height(30.dp))
         Box(Modifier.size(84.dp).clip(RoundedCornerShape(26.dp)).background(C.Teal.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Visibility, null, tint = C.Teal, modifier = Modifier.size(44.dp)) }
-        Text("Seyir", fontWeight = FontWeight.Black, fontSize = 38.sp, modifier = Modifier.padding(top = 18.dp))
-        Text("Ekranına ne kadar baktığını gör, nereye gittiğini anla, gerektiğinde dur.", color = Muted, fontSize = 17.sp)
+        Text("Seyir", fontFamily = InterDisplay, fontWeight = FontWeight.Bold, fontSize = 38.sp, modifier = Modifier.padding(top = 18.dp))
+        Text("Telefonu neden açtığını, nerede kaybolduğunu gör; sakin ve yargısız bir koçla değiş.", color = Muted, fontSize = 17.sp)
         Spacer(Modifier.height(24.dp))
         listOf(
             Triple(Icons.Rounded.Insights, "Her ekran kapanışında analiz", "Süre, kilit açma, oturum, saat saat dağılım ve yorumlu günlük rapor."),
@@ -134,14 +134,14 @@ object Perms {
 fun Shell() {
     Scaffold(containerColor = C.Bg, bottomBar = {
         NavigationBar(containerColor = C.Surface) {
-            listOf(Icons.Rounded.Today to "Bugün", Icons.Rounded.Tune to "Kontrol", Icons.Rounded.AutoStories to "Günlük", Icons.Rounded.Settings to "Ayarlar").forEachIndexed { i, (ic, l) ->
-                NavigationBarItem(Ui.tab == i, { Ui.tab = i; if (i == 0) Ui.day = today() }, { Icon(ic, l) }, label = { Text(l) },
-                    colors = NavigationBarItemDefaults.colors(selectedIconColor = Color(0xFF00201C), indicatorColor = C.Teal, selectedTextColor = C.Teal))
+            listOf(Icons.Rounded.Today to "Bugün", Icons.Rounded.Insights to "Analiz", Icons.Rounded.Tune to "Kontrol", Icons.Rounded.MilitaryTech to "Rozetler", Icons.Rounded.Settings to "Ayarlar").forEachIndexed { i, (ic, l) ->
+                NavigationBarItem(Ui.tab == i, { Ui.tab = i; if (i == 0) Ui.day = today() }, { Icon(ic, l) }, label = { Text(l, fontSize = 11.sp, maxLines = 1) },
+                    colors = NavigationBarItemDefaults.colors(selectedIconColor = C.OnAccent, indicatorColor = C.Teal, selectedTextColor = C.Teal, unselectedIconColor = Muted, unselectedTextColor = Muted))
             }
         }
     }) { pad ->
         Box(Modifier.padding(pad).statusBarsPadding()) {
-            when (Ui.tab) { 0 -> TodayScreen(); 1 -> ControlScreen(); 2 -> JournalScreen(); else -> SettingsScreen() }
+            when (Ui.tab) { 0 -> TodayScreen(); 1 -> AnalysisScreen(); 2 -> ControlScreen(); 3 -> BadgesScreen(); else -> SettingsScreen() }
         }
     }
 }
@@ -161,12 +161,13 @@ fun TodayScreen() {
     var allApps by remember { mutableStateOf(false) }
     LazyColumn(contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 30.dp)) {
         item {
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { Ui.day = day - 1 }) { Icon(Icons.Rounded.ChevronLeft, "Önceki gün") }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(Fmt.dayLabel(day), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    if (day != today()) Text(Fmt.day(day), color = Muted, fontSize = 12.sp)
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Cap(Fmt.dow(day).uppercase(TR) + if (day != today()) " · ${Fmt.day(day)}" else "", C.Teal)
+                    Text(if (day == today()) "Bugün" else Fmt.dayLabel(day), fontFamily = InterDisplay, fontWeight = FontWeight.Bold, fontSize = 28.sp)
                 }
+                Profiles.active(ctx)?.takeIf { day == today() }?.let { p -> Text("${p.emoji} ${p.name}", fontSize = 13.sp, color = C.Ink, modifier = Modifier.clip(CircleShape).background(C.Surface2).clickable { Ui.tab = 2 }.padding(horizontal = 12.dp, vertical = 6.dp)) }
+                IconButton(onClick = { Ui.day = day - 1 }) { Icon(Icons.Rounded.ChevronLeft, "Önceki gün") }
                 IconButton(onClick = { Ui.day = day + 1 }, enabled = day < today()) { Icon(Icons.Rounded.ChevronRight, "Sonraki gün") }
             }
             PermBanners()
@@ -174,16 +175,21 @@ fun TodayScreen() {
         }
         if (r != null) {
             item {
-                val goal = s.goalMin * 60_000L
+                val goal = (if (r.goalMin > 0 && day != today()) r.goalMin else Goal.current()) * 60_000L
                 Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
-                    Ring(if (goal > 0) r.screenMs.toFloat() / goal else 0f, 220.dp, 16.dp, if (goal > 0 && r.screenMs > goal) C.Amber else C.Teal) {
+                    Ring(if (goal > 0) r.screenMs.toFloat() / goal else 0f, 236.dp, 18.dp, C.Teal) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("ekran süresi", color = Muted, fontSize = 12.sp)
-                            Text(Fmt.dur(r.screenMs), fontWeight = FontWeight.Black, fontSize = 30.sp)
-                            if (goal > 0) Text(if (r.screenMs <= goal) "hedefe ${Fmt.dur(goal - r.screenMs)}" else "${Fmt.dur(r.screenMs - goal)} fazla", color = if (r.screenMs <= goal) C.Teal else C.Amber, fontSize = 13.sp)
-                            Text("uygulamalarda ${Fmt.dur(r.appMs)}", color = Muted, fontSize = 11.sp)
+                            Big(Fmt.dur(r.screenMs), 34)
+                            Cap("ekran süresi")
+                            if (goal > 0) Text("hedef ${Fmt.dur(goal)} · " + if (r.screenMs <= goal) "${Fmt.dur(goal - r.screenMs)} kaldı" else "${Fmt.dur(r.screenMs - goal)} fazla", color = if (r.screenMs <= goal) C.Lime else C.Warm, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                         }
                     }
+                    Box(Modifier.align(Alignment.TopEnd)) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) { ScoreBadge(r.score, 58); Text("odak puanı", color = Muted, fontSize = 10.sp) }
+                    }
+                }
+                if (day == today()) Trend.gainedToday().takeIf { it >= 10 * 60_000 }?.let { g ->
+                    Text("🧠 Bugün şimdiye kadar ${Fmt.dur(g)} kazandın", color = C.Lime, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp))
                 }
                 val y = Store.report(day - 1)
                 if (y != null && y.screenMs > 0) { val p = Fmt.pct(r.screenMs, y.screenMs); Text((if (p >= 0) "▲ %$p" else "▼ %${-p}") + " dünden" + if (day == today()) " (günün tamamıyla)" else "", color = if (p > 0) C.Amber else C.Green, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
@@ -207,8 +213,26 @@ fun TodayScreen() {
                         Tile(Fmt.short(r.focusMin * 60_000L), "odak", Icons.Rounded.CenterFocusStrong, C.Indigo, Modifier.weight(1f))
                     }
                 }
-                Section("Saat saat")
-                Card { Columns(r.hourly, (0..23).map { if (it % 6 == 0) "%02d".format(it) else "" }, C.Teal, 110.dp, highlight = if (day == today()) java.time.LocalTime.now().hour else -1) }
+                Section("Son 7 gün", "ort. ${Fmt.dur((day - 6..day).mapNotNull { Store.report(it)?.screenMs?.takeIf { v -> v > 0 } }.let { l -> if (l.isEmpty()) 0L else l.sum() / l.size })}") { Ui.tab = 1 }
+                Card { val ds = (day - 6..day).toList(); Columns(ds.map { Store.report(it)?.screenMs ?: 0 }, ds.map { if (it == today()) "Bugün" else Fmt.dow(it, true).take(1) }, C.Teal, 90.dp, goal = goal, highlight = 6) { i -> Ui.day = ds[i] } }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Tile("${r.unlocks}", "kilit açma", Icons.Rounded.LockOpen, C.Indigo, Modifier.weight(1f))
+                    Tile(if (notifAccess(ctx)) "${r.notifs}" else "–", "bildirim", Icons.Rounded.Notifications, C.Pink, Modifier.weight(1f))
+                    Tile("${r.launches}", "açılış", Icons.Rounded.TouchApp, C.Teal, Modifier.weight(1f))
+                }
+                val peak = r.hourly.withIndex().maxByOrNull { it.value }
+                Section("Saat saat", peak?.takeIf { it.value > 0 }?.let { "en yoğun %02d:00".format(it.index) })
+                Card { Columns(r.hourly, (0..23).map { if (it % 6 == 0) "%02d".format(it) else "" }, C.Teal, 110.dp, highlight = peak?.takeIf { it.value > 0 }?.index ?: -1) }
+                r.triggers.maxByOrNull { it.value }?.takeIf { it.value >= 2 }?.let { (p, n) ->
+                    Card(Modifier.fillMaxWidth().padding(top = 10.dp), onClick = { Ui.tab = 1 }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AppIcon(p, 30.dp)
+                            Column(Modifier.weight(1f).padding(start = 12.dp)) { Cap("Tetikleyici", C.Amber); Text("${Apps.label(ctx, p)} bildirimleri $n açılışı başlattı", fontSize = 14.sp) }
+                            Text("Sustur ›", color = C.Teal, fontSize = 13.sp)
+                        }
+                    }
+                }
                 Section("Günün analizi", if (day == today()) "Yenile" else null) { Ui.day = today(); MonitorService.refresh(ctx) }
                 Card(accent = C.Teal) {
                     Text(rich(r.text.ifBlank { "Analiz ekran kapandığında yazılır." }), color = C.Ink.copy(alpha = 0.85f), fontSize = 15.sp, lineHeight = 22.sp)
@@ -282,11 +306,13 @@ fun AppSheet(pkg: String, dismiss: () -> Unit) {
     val rule = Store.rule(pkg) ?: AppRule(pkg)
     val hist = (today() - 13..today()).map { d -> Store.report(d)?.apps?.firstOrNull { it.pkg == pkg }?.ms ?: 0L }
     var limitDlg by remember { mutableStateOf(false) }
+    var catDlg by remember { mutableStateOf(false) }
+    var openDlg by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = dismiss, containerColor = C.Surface) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 30.dp).verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AppIcon(pkg, 52.dp)
-                Column(Modifier.padding(start = 14.dp)) { Text(Apps.label(ctx, pkg), fontWeight = FontWeight.Bold, fontSize = 20.sp); Text(Apps.categoryName(Apps.info(ctx, pkg).category), color = Muted) }
+                Column(Modifier.padding(start = 14.dp)) { Text(Apps.label(ctx, pkg), fontWeight = FontWeight.Bold, fontSize = 20.sp); Text(Apps.cat(ctx, pkg) + " · kategoriyi değiştir", color = C.Teal, modifier = Modifier.clickable { catDlg = true }) }
             }
             Section("Son 14 gün")
             Columns(hist, (today() - 13..today()).map { Fmt.dow(it, true).take(2) }, C.Teal, 100.dp, goal = rule.limitMin * 60_000L)
@@ -295,6 +321,7 @@ fun AppSheet(pkg: String, dismiss: () -> Unit) {
             Section("Kurallar")
             Card(pad = 0.dp) {
                 SettingRow(Icons.Rounded.HourglassBottom, "Günlük limit", if (rule.limitMin > 0) Fmt.dur(rule.limitMin * 60_000L) else "Yok", C.Amber) { limitDlg = true }
+                SettingRow(Icons.Rounded.TouchApp, "Açılış limiti", if (rule.openLimit > 0) "Günde en fazla ${rule.openLimit} açılış" else "Yok", C.Pink) { openDlg = true }
                 Toggle(Icons.Rounded.SelfImprovement, "Bilinçli duraklama", "Açmadan önce ${Store.s.pauseSec} sn nefes", rule.pause) { Store.setRule(rule.copy(pause = it)) }
                 Toggle(Icons.Rounded.CenterFocusStrong, "Odak modunda engelle", null, rule.focus, C.Indigo) { Store.setRule(rule.copy(focus = it)) }
                 Toggle(Icons.Rounded.Bedtime, "Uyku vaktinde engelle", if (Store.s.bedtimeOn) "${Fmt.hm(Store.s.bedFrom)}–${Fmt.hm(Store.s.bedTo)}" else "Uyku vakti kapalı", rule.bedtime, C.Sky) { Store.setRule(rule.copy(bedtime = it)) }
@@ -303,6 +330,16 @@ fun AppSheet(pkg: String, dismiss: () -> Unit) {
         }
     }
     if (limitDlg) LimitDialog(rule.limitMin, { limitDlg = false }) { Store.setRule(rule.copy(limitMin = it)); Analyzer.todayUse(ctx, true) }
+    if (catDlg) AlertDialog(onDismissRequest = { catDlg = false }, title = { Text("Kategori") }, text = {
+        Column { Apps.CATS.forEach { c -> Text(c, Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { Store.settings { it.copy(catOf = it.catOf + (pkg to c)) }; catDlg = false }.padding(12.dp), fontWeight = if (Apps.cat(ctx, pkg) == c) FontWeight.Bold else FontWeight.Normal) } }
+    }, confirmButton = { TextButton(onClick = { catDlg = false }) { Text("Kapat") } })
+    if (openDlg) {
+        var v by remember { mutableIntStateOf(if (rule.openLimit > 0) rule.openLimit else 10) }
+        AlertDialog(onDismissRequest = { openDlg = false }, title = { Text("Açılış limiti") },
+            text = { Column(horizontalAlignment = Alignment.CenterHorizontally) { Text("Günde en fazla $v açılış", fontWeight = FontWeight.Bold, fontSize = 22.sp); Slider(v.toFloat(), { v = it.toInt() }, valueRange = 1f..50f) } },
+            confirmButton = { TextButton(onClick = { Store.setRule(rule.copy(openLimit = v)); openDlg = false }) { Text("Kaydet") } },
+            dismissButton = { Row { if (rule.openLimit > 0) TextButton(onClick = { Store.setRule(rule.copy(openLimit = 0)); openDlg = false }) { Text("Kaldır", color = C.Red) }; TextButton(onClick = { openDlg = false }) { Text("Vazgeç") } } })
+    }
 }
 
 @Composable

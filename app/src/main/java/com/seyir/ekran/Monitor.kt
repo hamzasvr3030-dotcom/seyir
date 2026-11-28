@@ -34,7 +34,13 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 class SeyirApp : Application() {
-    override fun onCreate() { super.onCreate(); Store.init(this); Notif.channels(this) }
+    override fun onCreate() {
+        super.onCreate(); Store.init(this); Notif.channels(this)
+        // Kasa SDK: çökme raporu, açılış testi ve şifreli veri yedeği
+        kasa.sdk.KasaSdk.init(this,
+            backup = { out -> out.write(Store.export().toByteArray()) },
+            restore = { inp -> Store.replace(SJson.decodeFromString(SeyirData.serializer(), inp.readBytes().decodeToString())) })
+    }
 }
 
 // ============================ Bildirimler ============================
@@ -55,9 +61,11 @@ object Notif {
 
     fun live(ctx: Context, r: DayReport?): android.app.Notification {
         val s = Store.s
+        val g = Goal.current(s)
+        val prof = runCatching { Profiles.active(ctx) }.getOrNull()
         val title = if (Store.focusActive) "🎯 Odak modu · ${((Store.data.focusUntil - now()) / 60_000 + 1)} dk kaldı"
-            else if (r == null) "Seyir izliyor" else "Bugün ${Fmt.dur(r.screenMs)}" + if (s.goalMin > 0) " · hedefin %${(r.screenMs * 100 / (s.goalMin * 60_000L)).coerceAtMost(999)}" else ""
-        val text = r?.let { "${it.unlocks} kilit açma" + (it.apps.firstOrNull()?.let { a -> " · en çok ${Apps.label(ctx, a.pkg)} ${Fmt.dur(a.ms)}" } ?: "") } ?: "Ekran kapandığında günün analizi yazılır"
+            else if (r == null) "Seyir izliyor" else "Bugün ${Fmt.dur(r.screenMs)}" + if (g > 0) " · ${if (r.screenMs <= g * 60_000L) Fmt.dur(g * 60_000L - r.screenMs) + " kaldı" else "hedef aşıldı"}" else ""
+        val text = r?.let { (if (it.score >= 0) "Odak puanı ${it.score} · " else "") + "${it.unlocks} kilit açma" + (prof?.let { p -> " · ${p.emoji} ${p.name}" } ?: "") } ?: "Ekran kapandığında günün analizi yazılır"
         return NotificationCompat.Builder(ctx, LIVE).setSmallIcon(R.drawable.ic_notif).setContentTitle(title).setContentText(text)
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).setShowWhen(false).setContentIntent(openApp(ctx))
             .setPriority(NotificationCompat.PRIORITY_MIN).setColor(0xFF2DD4BF.toInt()).build()
@@ -80,10 +88,12 @@ object Reports {
         val base = Analyzer.compute(ctx, day, daily)
         val old = Store.report(day)
         // gün değişiminden sonra yazılan raporlarda sayaçlar kaybolmasın
-        val merged = if (daily == null && old != null) base.copy(notifs = old.notifs, blocked = old.blocked, pauses = old.pauses,
+        val merged = if (daily == null && old != null) base.copy(notifs = old.notifs, blocked = old.blocked, pauses = old.pauses, triggers = old.triggers.ifEmpty { base.triggers }, intents = old.intents,
             apps = base.apps.map { a -> a.copy(notifs = old.apps.firstOrNull { it.pkg == a.pkg }?.notifs ?: 0) }) else base
         val focus = Store.focusMinOn(day)
-        val r = merged.copy(focusMin = focus, text = Insight.write(ctx, merged, Store.data.reports, Store.s, focus))
+        val g = Goal.current()
+        val scored = merged.copy(goalMin = g).let { it.copy(score = Score.of(it, g)) }
+        val r = scored.copy(focusMin = focus, text = Insight.write(ctx, scored, Store.data.reports, Store.s, focus))
         Store.putReport(r)
         return r
     }
@@ -98,16 +108,22 @@ object Reports {
             Store.update { it.copy(daily = Daily()) }
         }
         for (x in today() - 7 until today()) { val r = Store.report(x); if (r == null || !r.final) refreshWith(ctx, x, null) }
+        if (closed != null) Challenges.evaluate(ctx).forEach { (c, ok) ->
+            Notif.post(ctx, Notif.ID_GOAL + 10, Notif.REPORT, if (ok) "${c.icon} Meydan okuma tamamlandı!" else "${c.icon} Meydan okuma bozuldu", if (ok) "“${c.title}” bitti. Harika iş — rozetlerine bak." else "“${c.title}” bu sefer olmadı. Yeniden başlamak tek dokunuş.", 3)
+        }
+        Trend.baseline()
         return closed
     }
 
     private fun refreshWith(ctx: Context, day: Long, daily: Daily?): DayReport? {
         val base = Analyzer.compute(ctx, day, daily)
         val old = Store.report(day)
-        val m = if (daily == null && old != null) base.copy(notifs = old.notifs, blocked = old.blocked, pauses = old.pauses) else base
+        val m = if (daily == null && old != null) base.copy(notifs = old.notifs, blocked = old.blocked, pauses = old.pauses, triggers = old.triggers.ifEmpty { base.triggers }, intents = old.intents) else base
         if (m.screenMs == 0L && old == null) return null
         val focus = Store.focusMinOn(day)
-        val r = m.copy(focusMin = focus, text = Insight.write(ctx, m, Store.data.reports, Store.s, focus))
+        val g = old?.goalMin?.takeIf { it > 0 } ?: Goal.current()
+        val sc = m.copy(goalMin = g).let { it.copy(score = Score.of(it, g)) }
+        val r = sc.copy(focusMin = focus, text = Insight.write(ctx, sc, Store.data.reports, Store.s, focus))
         Store.putReport(r); return r
     }
 
@@ -130,7 +146,7 @@ class ReportReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.Default).launch {
             try {
                 Reports.rollDay(ctx)
-                Reports.refresh(ctx)?.let { r -> Notif.post(ctx, Notif.ID_REPORT, Notif.REPORT, "Günün analizi · ${Fmt.dur(r.screenMs)}", r.text, 0, r.day) }
+                Reports.refresh(ctx)?.let { r -> Notif.post(ctx, Notif.ID_REPORT, Notif.REPORT, "Günün analizi · ${Fmt.dur(r.screenMs)}", r.text, 1, r.day) }
                 Reports.scheduleDaily(ctx)
             } finally { p.finish() }
         }
@@ -142,7 +158,7 @@ class BootReceiver : BroadcastReceiver() {
 }
 
 // ============================ Bekçi: ön plan uygulaması ve kurallar ============================
-enum class Reason { LIMIT, FOCUS, BEDTIME, PAUSE }
+enum class Reason { LIMIT, FOCUS, BEDTIME, PAUSE, PROFILE, CATEGORY, OPENS }
 
 object Guard {
     @Volatile var fg: String? = null
@@ -151,6 +167,7 @@ object Guard {
     @Volatile var pass: String? = null
     private var lastBlockAt = 0L; private var lastBlockPkg: String? = null
     var screenSince = 0L; var breakSent = false
+    private var lastFg: String? = null
 
     fun reset() { fg = null; lastQ = 0; breakSent = false }
 
@@ -166,11 +183,15 @@ object Guard {
 
     fun reasonFor(ctx: Context, pkg: String): Reason? {
         if (pkg == ctx.packageName || Apps.ignored(ctx, pkg)) return null
-        val r = Store.rule(pkg) ?: return null
-        if (Store.focusActive && r.focus) return Reason.FOCUS
-        if (r.bedtime && Store.bedtimeActive()) return Reason.BEDTIME
-        if (r.limitMin > 0 && used(ctx, pkg) >= allowed(pkg)) return Reason.LIMIT
-        if (r.pause && pass != pkg) return Reason.PAUSE
+        val r = Store.rule(pkg)
+        if (Store.focusActive && r?.focus == true) return Reason.FOCUS
+        Profiles.active(ctx)?.let { p -> if (Profiles.blocks(ctx, p, pkg) && (Store.data.pauseSnooze["prof:$pkg"] ?: 0L) < now()) return Reason.PROFILE }
+        if (r?.bedtime == true && Store.bedtimeActive()) return Reason.BEDTIME
+        if (r != null && r.limitMin > 0 && used(ctx, pkg) >= allowed(pkg)) return Reason.LIMIT
+        val cat = Apps.cat(ctx, pkg)
+        if ((Store.s.catLimits[cat] ?: 0) > 0 && CatLimit.used(ctx, cat) >= CatLimit.allowed(cat)) return Reason.CATEGORY
+        if (r != null && r.openLimit > 0 && pass != pkg && Analyzer.todayLaunches(ctx)[pkg] ?: 0 > r.openLimit + Store.extraUsed("open:$pkg")) return Reason.OPENS
+        if (r?.pause == true && pass != pkg && (Store.data.pauseSnooze[pkg] ?: 0L) < now()) return Reason.PAUSE
         return null
     }
 
@@ -182,6 +203,7 @@ object Guard {
         if (pkg == ctx.packageName) return
         if (Apps.ignored(ctx, pkg)) { pass = null; return }
         if (pass != null && pass != pkg) pass = null
+        if (pkg != lastFg) { lastFg = pkg; if (Store.rule(pkg)?.openLimit ?: 0 > 0) Analyzer.todayUse(ctx, force = true) }
         val reason = reasonFor(ctx, pkg)
         if (reason != null) {
             val t = now()
@@ -195,7 +217,7 @@ object Guard {
         // limit uyarısı: son 5 dakika
         Store.rule(pkg)?.takeIf { it.limitMin > 0 }?.let {
             val left = allowed(pkg) - used(ctx, pkg)
-            if (left in 1..5 * 60_000L && Store.warn("$pkg:5")) Notif.post(ctx, Notif.ID_LIMIT, Notif.ALERT, "${Apps.label(ctx, pkg)}: ${Fmt.dur(left)} kaldı", "Bugünkü ${it.limitMin} dakikalık limitine yaklaştın.", 1)
+            if (left in 1..5 * 60_000L && Store.warn("$pkg:5")) Notif.post(ctx, Notif.ID_LIMIT, Notif.ALERT, "${Apps.label(ctx, pkg)}: ${Fmt.dur(left)} kaldı", "Bugünkü ${it.limitMin} dakikalık limitine yaklaştın.", 2)
         }
         // mola hatırlatması
         val bm = Store.s.breakMin
@@ -236,7 +258,7 @@ class MonitorService : Service() {
             var n = 0
             while (isActive) {
                 if (screenOn && hasUsageAccess(this@MonitorService)) runCatching { Guard.tick(this@MonitorService) }
-                if (screenOn && ++n % 40 == 0) runCatching { updateLive(Reports.refresh(this@MonitorService)) } // ~1 dk
+                if (screenOn && ++n % 40 == 0) { runCatching { updateLive(Reports.refresh(this@MonitorService)) }; runCatching { Gray.sync(this@MonitorService) } } // ~1 dk
                 delay(1500)
             }
         }
@@ -257,15 +279,15 @@ class MonitorService : Service() {
         if (Store.focusActive.not() && Store.data.focusStart > 0) Store.endFocus()
         val r = Reports.refresh(this) ?: return
         updateLive(r)
-        val g = Store.s.goalMin
+        val g = Goal.current()
         if (g > 0 && r.screenMs > g * 60_000L && Store.warn("goal")) Notif.post(this, Notif.ID_GOAL, Notif.ALERT, "Günlük hedefini aştın", "Bugün ${Fmt.dur(r.screenMs)} ekrandaydın (hedef ${Fmt.dur(g * 60_000L)}). Kalan saatleri ekransız geçirmeye ne dersin?")
     }
 
     private fun onScreenOn() {
         val closed = Reports.rollDay(this)
-        if (closed != null && Store.s.reportNotif) Notif.post(this, Notif.ID_REPORT, Notif.REPORT, "Dünün analizi · ${Fmt.dur(closed.screenMs)}", closed.text, 2, closed.day)
+        if (closed != null && Store.s.reportNotif) Notif.post(this, Notif.ID_REPORT, Notif.REPORT, "Dünün analizi · ${Fmt.dur(closed.screenMs)}", closed.text, 1, closed.day)
         if (Store.data.focusStart > 0 && !Store.focusActive) {
-            Store.endFocus(); Notif.post(this, Notif.ID_BREAK, Notif.ALERT, "Odak oturumu bitti 🎯", "Tebrikler! Engellenen uygulamalar yeniden açık.", 1)
+            Store.endFocus(); Notif.post(this, Notif.ID_BREAK, Notif.ALERT, "Odak oturumu bitti 🎯", "Tebrikler! Engellenen uygulamalar yeniden açık.", 2)
         }
     }
 
@@ -286,6 +308,7 @@ class NotifCounter : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         Store.init(this)
         if (sbn.isOngoing || sbn.packageName == packageName) return
+        if (Mute.isMuted(sbn.packageName)) { runCatching { cancelNotification(sbn.key) } }
         if (sbn.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0) return
         Store.countNotif(sbn.packageName)
     }
@@ -302,13 +325,18 @@ class SeyirWidget : AppWidgetProvider() {
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, SeyirWidget::class.java))
             if (ids.isNotEmpty()) { val v = views(ctx); ids.forEach { mgr.updateAppWidget(it, v) } }
         }
+        /** Halka widget'ı v2: kalan süre, odak puanı ve etkin profil. */
         fun views(ctx: Context): RemoteViews {
             val v = RemoteViews(ctx.packageName, R.layout.widget)
-            val r = Store.report(today()); val g = Store.s.goalMin * 60_000L
-            v.setTextViewText(R.id.w_time, Fmt.dur(r?.screenMs ?: 0))
-            v.setTextViewText(R.id.w_sub, "${r?.unlocks ?: 0} kilit açma" + if (Store.focusActive) " · 🎯 odak" else "")
-            v.setProgressBar(R.id.w_bar, 100, if (g > 0) ((r?.screenMs ?: 0) * 100 / g).toInt().coerceAtMost(100) else 0, false)
-            v.setTextViewText(R.id.w_top, r?.apps?.take(2)?.joinToString("  ·  ") { "${Apps.label(ctx, it.pkg)} ${Fmt.short(it.ms)}" } ?: "Henüz kullanım yok")
+            val r = Store.report(today()); val g = Goal.ms()
+            val used = r?.screenMs ?: 0
+            v.setImageViewBitmap(R.id.w_ring, RingBitmap.draw(if (g > 0) used.toFloat() / g else 0f, 220))
+            v.setTextViewText(R.id.w_time, if (g > 0) (if (used <= g) Fmt.dur(g - used) else "+" + Fmt.dur(used - g)) else Fmt.dur(used))
+            v.setTextViewText(R.id.w_cap, if (g > 0) (if (used <= g) "kaldı" else "aşıldı") else "bugün")
+            v.setTextViewText(R.id.w_score, if ((r?.score ?: -1) >= 0) "${r!!.score}" else "–")
+            val prof = runCatching { Profiles.active(ctx) }.getOrNull()
+            v.setTextViewText(R.id.w_sub, if (Store.focusActive) "🎯 Odak · ${((Store.data.focusUntil - now()) / 60_000 + 1)} dk" else prof?.let { "${it.emoji} ${it.name}" } ?: "Profil yok")
+            v.setTextViewText(R.id.w_top, "Ekran ${Fmt.dur(used)} · ${r?.unlocks ?: 0} açma")
             v.setOnClickPendingIntent(R.id.w_root, Notif.openApp(ctx))
             return v
         }

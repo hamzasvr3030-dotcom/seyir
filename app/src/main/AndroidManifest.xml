@@ -11,11 +11,20 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 2.0: Wi-Fi profili (Android ağ adını okumak için konum ister), gri ekran (tek seferlik ADB izni) -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
 
     <!-- uygulama adları ve simgeleri için başlatıcıdaki uygulamaları görebilmek -->
     <queries>
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.HOME" /></intent>
+        <package android:name="com.rota.app" />
+        <package android:name="com.iz.gunluk" />
+        <package android:name="com.perde.oynatici" />
+        <package android:name="com.kasa.merkez" />
+        <intent><action android:name="com.kasa.merkez.KIMLIK" /></intent>
     </queries>
 
     <application
@@ -60,6 +69,19 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
         </receiver>
+
+        <!-- Rota derin odak: odak başlayınca seçili uygulamalar kapanır (gönderen imzası kodda denetlenir) -->
+        <receiver android:name=".RotaFocusReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="com.rota.action.FOCUS_START" />
+                <action android:name="com.rota.action.FOCUS_END" />
+            </intent-filter>
+        </receiver>
+        <!-- Ekosistem: İz etken analizi ve Rota yaşam dengesi için günlük özet -->
+        <provider android:name=".EcoProvider" android:authorities="com.seyir.ekran.eco" android:exported="true" />
+        <!-- Kasa SDK -->
+        <activity android:name="kasa.sdk.HealthActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:noHistory="true" />
+        <provider android:name="kasa.sdk.KasaBridge" android:authorities="${applicationId}.kasa" android:exported="true" />
 
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
             android:exported="false" android:grantUriPermissions="true">

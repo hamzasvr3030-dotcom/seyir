@@ -44,9 +44,12 @@ fun ControlScreen() {
     var nowMs by remember { mutableLongStateOf(now()) }
     LaunchedEffect(Store.focusActive) { while (Store.focusActive) { nowMs = now(); delay(1000) } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 30.dp)) {
-        Text("Kontrol", fontWeight = FontWeight.Black, fontSize = 28.sp, modifier = Modifier.padding(top = 14.dp))
+        Text("Kontrol", fontFamily = InterDisplay, fontWeight = FontWeight.Bold, fontSize = 28.sp, modifier = Modifier.padding(top = 14.dp))
         Text("Telefonu sen yönet, o seni değil.", color = Muted)
         PermBanners()
+        ProfilesSection()
+        CategoryLimitsSection()
+        TaperSection()
 
         // ---------- Odak ----------
         Section("Odak modu")
@@ -62,6 +65,7 @@ fun ControlScreen() {
                         Text("Bitiş ${Fmt.time(d.focusUntil)}", color = Muted, fontSize = 13.sp)
                     }
                 }
+                if (d.focusSource.isNotBlank()) Text(d.focusSource, color = C.Lime, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
                 OutlinedButton(onClick = { stopAsk = true }, enabled = !s.strict, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text(if (s.strict) "Katı mod: bitene kadar sürer" else "Odağı bitir") }
             } else {
                 Text("Seçtiğin uygulamaları belirlediğin süre boyunca kilitle.", color = Muted, fontSize = 14.sp)
@@ -123,11 +127,13 @@ fun ControlScreen() {
             }
         }
 
+        GraySection()
         Section("Kurallar")
         Card(pad = 0.dp) {
-            Toggle(Icons.Rounded.Gavel, "Katı mod", "Ek süre, erteleme ve odağı erken bitirme kapanır", s.strict, C.Red) { v -> Store.settings { it.copy(strict = v) } }
-            if (!s.strict) SettingRow(Icons.Rounded.MoreTime, "Günlük ek süre hakkı", "Limit dolunca ${s.maxExtra} kez +5 dk", C.Amber) { Store.settings { it.copy(maxExtra = (it.maxExtra + 1) % 6) } }
+            Toggle(Icons.Rounded.Gavel, "Katı mod", if (Friend.on) "Arkadaş kilidi açık: kapatmak için kod gerekir" else "Ek haklar günde ${s.maxExtra} ile sınırlı, odağı erken bitirme kapanır", s.strict, C.Red) { v -> if (!Friend.on) Store.settings { it.copy(strict = v) } }
+            SettingRow(Icons.Rounded.MoreTime, "Günlük ek süre hakkı", if (s.strict) "Katı modda bütün uygulamalar için toplam ${s.maxExtra} hak · bugün ${(s.maxExtra - Store.extraTotal()).coerceAtLeast(0)} kaldı" else "Limit dolunca ${s.maxExtra} kez +5 dk", C.Amber) { if (!s.strict) Store.settings { it.copy(maxExtra = (it.maxExtra + 1) % 6) } }
         }
+        FriendSection()
     }
 
     pick?.let { p ->
@@ -280,7 +286,7 @@ fun SettingsScreen() {
     var wipe by remember { mutableStateOf(false) }
     var upd by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 30.dp)) {
-        Text("Ayarlar", fontWeight = FontWeight.Black, fontSize = 28.sp, modifier = Modifier.padding(top = 14.dp))
+        Text("Ayarlar", fontFamily = InterDisplay, fontWeight = FontWeight.Bold, fontSize = 28.sp, modifier = Modifier.padding(top = 14.dp))
         Section("İzinler")
         Card(pad = 0.dp) {
             val usage = remember(p) { hasUsageAccess(ctx) }; val ov = remember(p) { Perms.canOverlay(ctx) }; val nl = remember(p) { notifAccess(ctx) }; val bat = remember(p) { Perms.batteryOk(ctx) }
@@ -292,7 +298,14 @@ fun SettingsScreen() {
         }
         Section("Hedefler")
         Card(pad = 0.dp) {
-            SettingRow(Icons.Rounded.Flag, "Günlük ekran hedefi", if (s.goalMin > 0) Fmt.dur(s.goalMin * 60_000L) else "Yok", C.Amber) { goalDlg = true }
+            SettingRow(Icons.Rounded.Flag, "Günlük ekran hedefi", (if (s.goalMin > 0) Fmt.dur(s.goalMin * 60_000L) else "Yok") + if (s.taperOn) " · kademeli: bugün ${Fmt.dur(Goal.current() * 60_000L)}" else "", C.Amber) { goalDlg = true }
+        }
+        Section("Ekosistem")
+        Card(pad = 0.dp) {
+            Toggle(Icons.Rounded.Route, "Rota derin odak", if (Eco.installed(ctx, Eco.ROTA)) "Rota'da odak başlayınca odak listendeki uygulamalar kapanır, bitince açılır" else "Rota yüklü değil", s.rotaFocus, C.Lime) { v -> Store.settings { it.copy(rotaFocus = v) } }
+            SettingRow(Icons.Rounded.Mood, "İz ile uyku etkisi", if (Eco.installed(ctx, Eco.IZ)) "Gece kullanımın İz ruh hâlinle karşılaştırılır" else "İz yüklü değil", C.Indigo)
+            SettingRow(Icons.Rounded.Movie, "Kadraj izleme süresi", if (Eco.installed(ctx, Eco.KADRAJ)) "Video izleme eğlence ve ders olarak ayrışır" else "Kadraj yüklü değil", C.Pink)
+            SettingRow(Icons.Rounded.Shield, "Kasa", if (kasa.sdk.KasaSdk.kasaInstalled(ctx)) "Şifreli yedek ve çökme raporu Kasa üzerinden" else "Kasa yüklü değil", C.Teal)
         }
         Section("Analiz")
         Card(pad = 0.dp) {
@@ -300,7 +313,7 @@ fun SettingsScreen() {
             if (s.reportNotif) SettingRow(Icons.Rounded.Schedule, "Analiz saati", Fmt.hm(s.reportAt)) { timeDlg = true }
             Toggle(Icons.Rounded.Visibility, "Sürekli izleme", "Ekran kapanınca analiz, limitler ve odak için gerekli", s.monitor) { v -> Store.settings { it.copy(monitor = v) }; if (v) MonitorService.start(ctx) else MonitorService.stop(ctx) }
             Toggle(Icons.Rounded.NotificationsNone, "Canlı özet bildirimi", "Bildirim panelinde bugünkü süre", s.liveNotif) { v -> Store.settings { it.copy(liveNotif = v) }; MonitorService.refresh(ctx) }
-            SettingRow(Icons.Rounded.SelfImprovement, "Duraklama süresi", "${s.pauseSec} saniye") { Store.settings { it.copy(pauseSec = listOf(3, 6, 10, 15).let { l -> l[(l.indexOf(it.pauseSec) + 1) % l.size] }) } }
+            SettingRow(Icons.Rounded.SelfImprovement, "Duraklama süresi", "${s.pauseSec} saniye · 4-4-4 kutu nefesi") { Store.settings { it.copy(pauseSec = listOf(6, 12, 24).let { l -> l[(l.indexOf(it.pauseSec) + 1) % l.size] }) } }
         }
         Section("Veri")
         Card(pad = 0.dp) {
@@ -320,7 +333,7 @@ fun SettingsScreen() {
                     upd = when { r == null -> Updater.lastError ?: "Denetlenemedi"; Updater.newer(r.version, Updater.current(ctx)) -> { Ui.update = r; "Yeni sürüm: ${r.version}" }; else -> "En güncel sürümü kullanıyorsun" }
                 }
             }
-            SettingRow(Icons.Rounded.Shield, "Gizlilik", "Tüm veriler bu telefonda kalır. İnternet yalnızca güncelleme denetimi için kullanılır.", C.Green)
+            SettingRow(Icons.Rounded.Shield, "Gizlilik", "Tüm veriler bu telefonda kalır; rapor metinleri cihazda kural tabanlı üretilir. İnternet yalnızca güncelleme denetimi için kullanılır.", C.Green)
         }
         Text("Seyir · ekranına bak, ama hayatını kaçırma.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(20.dp))
     }
