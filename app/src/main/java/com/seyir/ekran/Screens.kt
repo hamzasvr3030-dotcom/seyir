@@ -50,7 +50,6 @@ fun ControlScreen() {
         ProfilesSection()
         CategoryLimitsSection()
         TaperSection()
-        StandbySection()
 
         // ---------- Odak ----------
         Section("Odak modu")
@@ -288,6 +287,7 @@ fun SettingsScreen() {
     var upd by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 30.dp)) {
         Text("Ayarlar", fontFamily = InterDisplay, fontWeight = FontWeight.Bold, fontSize = 28.sp, modifier = Modifier.padding(top = 14.dp))
+        StandbySection()
         Section("İzinler")
         Card(pad = 0.dp) {
             val usage = remember(p) { hasUsageAccess(ctx) }; val ov = remember(p) { Perms.canOverlay(ctx) }; val nl = remember(p) { notifAccess(ctx) }; val bat = remember(p) { Perms.batteryOk(ctx) }
