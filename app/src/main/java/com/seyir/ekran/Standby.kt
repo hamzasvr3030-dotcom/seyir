@@ -17,6 +17,14 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -114,13 +122,24 @@ object Standby {
         if (mode == OFF || shownThisLock) return
         if (mode == CHARGING && !battery(c).second) return
         shownThisLock = true
-        runCatching {
-            c.startActivity(Intent(c, StandbyActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS))
-        }
+        // Ekran kapanırken hemen başlatılınca MIUI ekranı yakmıyor; kısa gecikmeyle başlat ve uyandır.
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            wake(c)
+            runCatching {
+                c.startActivity(Intent(c, StandbyActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS))
+            }
+        }, 900)
     }
 
     fun onUnlock() { shownThisLock = false }
+
+    /** Ekranı yakar (kısa süreli uyandırma kilidi). */
+    @Suppress("DEPRECATION")
+    fun wake(c: Context) = runCatching {
+        val pm = c.getSystemService(android.os.PowerManager::class.java)
+        pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "seyir:standby").acquire(4000)
+    }
 
     fun label(mode: Int) = when (mode) { CHARGING -> "Şarjdayken"; ALWAYS -> "Her zaman"; else -> "Kapalı" }
 }
@@ -137,8 +156,11 @@ class StandbyActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         Steps.start(this)
+        Standby.wake(this)
         setContent { SeyirTheme { StandbyUi(this) { finish() } } }
     }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); Standby.wake(this) }
 
     /** Şarjdayken ekran açık kalır; gece parlaklık kısılır. */
     fun applyPower(charging: Boolean, night: Boolean) {
@@ -148,6 +170,20 @@ class StandbyActivity : ComponentActivity() {
 }
 
 private val TRL = Locale("tr")
+
+// Premium yeşil palet
+private object G {
+    val Bg = Color(0xFF030806)
+    val Glow = Color(0xFF0E3B2A)
+    val Glass = Color(0x1410B981)
+    val Edge = Color(0x2934D399)
+    val Emerald = Color(0xFF34D399)
+    val Mint = Color(0xFF6EE7B7)
+    val Lime = Color(0xFFBEF264)
+    val Ink = Color(0xFFECFDF5)
+    val Sub = Color(0xFF7FA796)
+    val Track = Color(0xFF0F241B)
+}
 
 @Composable
 private fun StandbyUi(act: StandbyActivity, close: () -> Unit) {
@@ -166,62 +202,120 @@ private fun StandbyUi(act: StandbyActivity, close: () -> Unit) {
         }
     }
     val night = nowT.hour >= 23 || nowT.hour < 6
-    val ink = if (night) Color(0xFFB45353) else C.Ink
-    val sub = if (night) Color(0xFF7A3838) else C.Muted
-    val accent = if (night) Color(0xFF9F3A3A) else C.Teal
+    // Gece: göz yormayan kısık kırmızı
+    val ink = if (night) Color(0xFFB45353) else G.Ink
+    val sub = if (night) Color(0xFF6E3333) else G.Sub
+    val a1 = if (night) Color(0xFF7F2A2A) else G.Emerald
+    val a2 = if (night) Color(0xFFA33A3A) else G.Lime
+    val glass = if (night) Color(0x0FFF4444) else G.Glass
+    val edge = if (night) Color(0x22FF5555) else G.Edge
     val goal = Goal.ms()
     val used = rep?.screenMs ?: 0L
     val steps = Steps.today
     val stepGoal = Store.s.stepGoal.coerceAtLeast(1000)
+    val (pct, ch) = batt
 
-    Row(
-        Modifier.fillMaxSize().background(Color.Black)
+    Box(
+        Modifier.fillMaxSize().background(G.Bg)
+            .background(Brush.radialGradient(
+                listOf(if (night) Color(0x22FF2222) else G.Glow.copy(alpha = 0.55f), Color.Transparent),
+                center = Offset(260f, 220f), radius = 1400f))
             .clickable(remember { MutableInteractionSource() }, null) { close() }
-            .padding(horizontal = 28.dp, vertical = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 26.dp, vertical = 18.dp),
     ) {
-        // Saat, tarih, pil
-        Column(Modifier.weight(1.25f)) {
-            Text("%02d:%02d".format(nowT.hour, nowT.minute), color = ink, fontSize = 92.sp, fontWeight = FontWeight.Bold, lineHeight = 92.sp)
-            Text("${nowT.dayOfMonth} ${nowT.month.getDisplayName(TextStyle.FULL, TRL)} ${nowT.dayOfWeek.getDisplayName(TextStyle.FULL, TRL)}",
-                color = sub, fontSize = 18.sp)
-            Spacer(Modifier.height(14.dp))
-            val (pct, ch) = batt
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (ch) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd, null, tint = if (pct in 0..20 && !ch) C.Red else accent, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (pct >= 0) "%$pct" + if (ch) " · şarj oluyor" else "" else "Pil", color = ink, fontSize = 16.sp)
-            }
-            Spacer(Modifier.height(6.dp))
-            Box(Modifier.fillMaxWidth(0.8f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(C.Surface2)) {
-                Box(Modifier.fillMaxWidth((pct.coerceIn(0, 100)) / 100f).fillMaxHeight().background(if (pct in 0..20 && !ch) C.Red else accent))
-            }
-        }
-        // Ekran süresi ve saatlik grafik
-        Column(Modifier.weight(1.5f)) {
-            Text("EKRAN SÜRESİ", color = sub, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-            Text(Fmt.dur(used), color = ink, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-            if (goal > 0) Text(if (used <= goal) "hedefe ${Fmt.dur(goal - used)} kaldı" else "hedef ${Fmt.dur(used - goal)} aşıldı",
-                color = if (used <= goal) sub else C.Red, fontSize = 13.sp)
-            Spacer(Modifier.height(10.dp))
-            val hourly = rep?.hourly ?: List(24) { 0L }
-            Columns(hourly, List(24) { h -> if (h % 6 == 0) "$h" else "" }, accent, 110.dp, highlight = nowT.hour)
-            Text("Kilit açma ${rep?.unlocks ?: 0} · Bildirim ${rep?.notifs ?: 0}" + ((rep?.score ?: -1).takeIf { it >= 0 }?.let { " · Odak $it" } ?: ""),
-                color = sub, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-        }
-        // Adımlar
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (Steps.permitted(act) && Steps.available(act)) {
-                Ring((steps.toFloat() / stepGoal).coerceIn(0f, 1f), 130.dp, 10.dp, if (night) accent else C.Lime) {
-                    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.DirectionsWalk, null, tint = sub, modifier = Modifier.size(18.dp))
-                        Text("%,d".format(TRL, steps), color = ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                        Text("adım", color = sub, fontSize = 12.sp)
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Saat ve pil
+            Column(Modifier.weight(1.2f)) {
+                Text("%02d:%02d".format(nowT.hour, nowT.minute), color = ink, fontSize = 104.sp, fontWeight = FontWeight.Light,
+                    lineHeight = 104.sp, letterSpacing = (-3).sp)
+                Text(nowT.dayOfWeek.getDisplayName(TextStyle.FULL, TRL).uppercase(TRL) + "  ·  " + "${nowT.dayOfMonth} ${nowT.month.getDisplayName(TextStyle.FULL, TRL)}",
+                    color = a1, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+                Spacer(Modifier.height(18.dp))
+                Glass(glass, edge) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (ch) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd, null,
+                            tint = if (pct in 0..20 && !ch) C.Red else a1, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (pct >= 0) "%$pct" else "Pil", color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (ch) "şarj oluyor" else "pil", color = sub, fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(G.Track)) {
+                        Box(Modifier.fillMaxWidth(pct.coerceIn(0, 100) / 100f).fillMaxHeight().clip(RoundedCornerShape(3.dp))
+                            .background(Brush.horizontalGradient(if (pct in 0..20 && !ch) listOf(C.Red, C.Amber) else listOf(a1, a2))))
                     }
                 }
-                Text("hedef ${"%,d".format(TRL, stepGoal)}", color = sub, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
-            } else Text("Adım sayar için Seyir'i aç ve izin ver", color = sub, fontSize = 13.sp)
+            }
+            // Ekran süresi
+            Glass(glass, edge, Modifier.weight(1.45f)) {
+                Text("EKRAN SÜRESİ", color = sub, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(Fmt.dur(used), color = ink, fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(10.dp))
+                    if (goal > 0) Text(if (used <= goal) "${Fmt.dur(goal - used)} kaldı" else "+${Fmt.dur(used - goal)}",
+                        color = if (used <= goal) a1 else C.Red, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
+                }
+                Spacer(Modifier.height(10.dp))
+                Bars(rep?.hourly ?: List(24) { 0L }, nowT.hour, a1, Modifier.fillMaxWidth().height(96.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp)) { listOf("00", "06", "12", "18").forEach { Text(it, color = sub, fontSize = 10.sp, modifier = Modifier.weight(1f)) } }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Stat("${rep?.unlocks ?: 0}", "kilit açma", ink, sub)
+                    Stat("${rep?.notifs ?: 0}", "bildirim", ink, sub)
+                    (rep?.score ?: -1).takeIf { it >= 0 }?.let { Stat("$it", "odak", a1, sub) }
+                }
+            }
+            // Adımlar
+            Column(Modifier.weight(0.95f), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (Steps.permitted(act) && Steps.available(act)) {
+                    Box(Modifier.size(150.dp), contentAlignment = Alignment.Center) {
+                        GradientRing((steps.toFloat() / stepGoal).coerceIn(0f, 1f), a1, a2, Modifier.fillMaxSize())
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Rounded.DirectionsWalk, null, tint = a1, modifier = Modifier.size(18.dp))
+                            Text("%,d".format(TRL, steps), color = ink, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+                            Text("adım", color = sub, fontSize = 12.sp)
+                        }
+                    }
+                    Text("hedef ${"%,d".format(TRL, stepGoal)}  ·  %${(steps * 100 / stepGoal).coerceAtMost(999)}", color = sub, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+                } else Text("Adım sayar için Seyir'i aç ve izin ver", color = sub, fontSize = 13.sp)
+            }
         }
     }
 }
+
+@Composable
+private fun Glass(fill: Color, edge: Color, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
+    Column(modifier.clip(RoundedCornerShape(22.dp)).background(fill)
+        .border(1.dp, edge, RoundedCornerShape(22.dp)).padding(horizontal = 18.dp, vertical = 14.dp), content = content)
+
+@Composable
+private fun Stat(v: String, l: String, ink: Color, sub: Color) = Column {
+    Text(v, color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    Text(l, color = sub, fontSize = 10.sp)
+}
+
+@Composable
+private fun Bars(values: List<Long>, now: Int, a1: Color, modifier: Modifier) {
+    val max = (values.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    Canvas(modifier) {
+        val n = values.size.coerceAtLeast(1); val slot = size.width / n; val w = slot * 0.62f
+        values.forEachIndexed { i, v ->
+            val h = (v.toFloat() / max * size.height).coerceAtLeast(3f)
+            val x = i * slot + (slot - w) / 2
+            val brush = if (i == now) Brush.verticalGradient(listOf(G.Lime, G.Mint), startY = size.height - h, endY = size.height)
+                else Brush.verticalGradient(listOf(a1, a1.copy(alpha = 0.25f)), startY = size.height - h, endY = size.height)
+            drawRoundRect(brush, Offset(x, size.height - h), Size(w, h), CornerRadius(w / 2, w / 2))
+        }
+    }
+}
+
+@Composable
+private fun GradientRing(p: Float, a1: Color, a2: Color, modifier: Modifier) =
+    Canvas(modifier) {
+        val st = 12.dp.toPx(); val inset = st / 2
+        val sz = Size(size.width - st, size.height - st)
+        val tl = Offset(inset, inset)
+        drawArc(G.Track, 0f, 360f, false, tl, sz, style = Stroke(st))
+        if (p > 0f) drawArc(Brush.sweepGradient(listOf(a1, a2, a1)), -90f, 360f * p, false, tl, sz, style = Stroke(st, cap = StrokeCap.Round))
+    }

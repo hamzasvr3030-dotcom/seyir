@@ -586,6 +586,13 @@ fun StandbySection() {
                 ctx.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
             }
         SettingRow(Icons.Rounded.Preview, "Şimdi önizle", null) { ctx.startActivity(Intent(ctx, StandbyActivity::class.java)) }
+        if (android.os.Build.MANUFACTURER.equals("Xiaomi", true) || android.os.Build.MANUFACTURER.equals("Redmi", true) || android.os.Build.MANUFACTURER.equals("POCO", true))
+            SettingRow(Icons.Rounded.RestartAlt, "Xiaomi: Otomatik başlatmayı aç", "Kapalıysa güncellemeden ya da yeniden başlatmadan sonra Seyir çalışmaz, pano açılmaz — dokun", C.Amber) {
+                val autostart = Intent().setComponent(android.content.ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"))
+                runCatching { ctx.startActivity(autostart) }.onFailure {
+                    ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+                }
+            }
     }
     Card(pad = 0.dp, modifier = Modifier.padding(top = 10.dp)) {
         if (!Steps.available(ctx)) SettingRow(Icons.Rounded.DirectionsWalk, "Adım sayar", "Bu telefonda adım sensörü yok")
