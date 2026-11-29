@@ -569,3 +569,34 @@ object MonthlyPdf {
         true
     }.getOrDefault(false)
 }
+
+@Composable
+fun StandbySection() {
+    val ctx = LocalContext.current
+    val s = Store.s
+    Section("Bekleme ekranı ve adımlar")
+    Card(accent = if (s.standby != Standby.OFF) C.Teal else null, pad = 0.dp) {
+        SettingRow(Icons.Rounded.Nightlight, "Kilit ekranında bekleme ekranı", "Ekran kapanınca yatay pano: saat, pil, ekran süresi grafiği, adımlar")
+        Row(Modifier.padding(horizontal = 14.dp).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(Standby.OFF, Standby.CHARGING, Standby.ALWAYS).forEach { m -> Chip(Standby.label(m), s.standby == m) { Store.settings { it.copy(standby = m) } } }
+        }
+        if (s.standby == Standby.ALWAYS) Text("Şarjda değilken pano ekranın normal kapanma süresi kadar görünür.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp).padding(bottom = 10.dp))
+        if (s.standby != Standby.OFF && !android.provider.Settings.canDrawOverlays(ctx))
+            SettingRow(Icons.Rounded.Warning, "Üstte gösterme izni gerekli", "Pano ekran kapanınca açılabilsin diye — dokun", C.Amber) {
+                ctx.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
+            }
+        SettingRow(Icons.Rounded.Preview, "Şimdi önizle", null) { ctx.startActivity(Intent(ctx, StandbyActivity::class.java)) }
+    }
+    Card(pad = 0.dp, modifier = Modifier.padding(top = 10.dp)) {
+        if (!Steps.available(ctx)) SettingRow(Icons.Rounded.DirectionsWalk, "Adım sayar", "Bu telefonda adım sensörü yok")
+        else if (!Steps.permitted(ctx)) SettingRow(Icons.Rounded.DirectionsWalk, "Adım sayar", "Fiziksel etkinlik izni gerekli — dokun", C.Amber) {
+            ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+        } else {
+            SettingRow(Icons.Rounded.DirectionsWalk, "Bugün ${"%,d".format(java.util.Locale("tr"), Steps.today)} adım", "Hedef ${"%,d".format(java.util.Locale("tr"), s.stepGoal)} · son 7 gün aşağıda", C.Lime)
+            Columns(Steps.week(ctx).map { it.toLong() }, (today() - 6..today()).map { Fmt.dow(it, true).take(2) }, C.Lime, 70.dp, goal = s.stepGoal.toLong())
+            Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(5000, 8000, 10000, 12000).forEach { v -> Chip("%,d".format(java.util.Locale("tr"), v), s.stepGoal == v, C.Lime) { Store.settings { it.copy(stepGoal = v) } } }
+            }
+        }
+    }
+}

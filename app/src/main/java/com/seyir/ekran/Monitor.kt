@@ -237,9 +237,9 @@ class MonitorService : Service() {
     private val rx = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_SCREEN_OFF -> { screenOn = false; Guard.reset(); Guard.pass = null; scope.launch { onScreenOff() } }
+                Intent.ACTION_SCREEN_OFF -> { screenOn = false; Guard.reset(); Guard.pass = null; scope.launch { onScreenOff() }; Standby.onScreenOff(c) }
                 Intent.ACTION_SCREEN_ON -> { screenOn = true; Guard.screenSince = now(); Guard.breakSent = false; scope.launch { onScreenOn() } }
-                Intent.ACTION_USER_PRESENT -> { if (Guard.screenSince == 0L) Guard.screenSince = now() }
+                Intent.ACTION_USER_PRESENT -> { if (Guard.screenSince == 0L) Guard.screenSince = now(); Standby.onUnlock() }
             }
         }
     }
@@ -249,6 +249,7 @@ class MonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         Store.init(this); Notif.channels(this)
+        runCatching { Steps.start(this) }
         ServiceCompat.startForeground(this, Notif.ID_LIVE, Notif.live(this, Store.report(today())),
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
         ContextCompat.registerReceiver(this, rx, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) }, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -291,7 +292,7 @@ class MonitorService : Service() {
         }
     }
 
-    override fun onDestroy() { runCatching { unregisterReceiver(rx) }; scope.cancel(); super.onDestroy() }
+    override fun onDestroy() { runCatching { unregisterReceiver(rx) }; Steps.stop(); scope.cancel(); super.onDestroy() }
 
     companion object {
         fun start(ctx: Context) {

@@ -76,6 +76,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Adım sayar: izni bir kez iste
+        if (android.os.Build.VERSION.SDK_INT >= 29 && !Steps.permitted(this) && Steps.available(this) &&
+            !getSharedPreferences("ui", MODE_PRIVATE).getBoolean("askedSteps", false)) {
+            getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("askedSteps", true).apply()
+            requestPermissions(arrayOf(android.Manifest.permission.ACTIVITY_RECOGNITION), 91)
+        }
+        runCatching { Steps.start(this) }
         Ui.perms++
         if (hasUsageAccess(this)) {
             MonitorService.start(this); Reports.scheduleDaily(this)
@@ -163,7 +170,8 @@ fun TodayScreen() {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Cap(Fmt.dow(day).uppercase(TR) + if (day != today()) " · ${Fmt.day(day)}" else "", C.Teal)
+                    val who = kasa.sdk.rememberUserName()
+                    Cap(Fmt.dow(day).uppercase(TR) + (if (day != today()) " · ${Fmt.day(day)}" else "") + (who?.let { " · MERHABA, ${it.uppercase(TR)}" } ?: ""), C.Teal)
                     Text(if (day == today()) "Bugün" else Fmt.dayLabel(day), fontFamily = InterDisplay, fontWeight = FontWeight.Bold, fontSize = 28.sp)
                 }
                 Profiles.active(ctx)?.takeIf { day == today() }?.let { p -> Text("${p.emoji} ${p.name}", fontSize = 13.sp, color = C.Ink, modifier = Modifier.clip(CircleShape).background(C.Surface2).clickable { Ui.tab = 2 }.padding(horizontal = 12.dp, vertical = 6.dp)) }

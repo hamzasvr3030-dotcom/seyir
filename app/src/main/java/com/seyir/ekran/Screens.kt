@@ -50,6 +50,7 @@ fun ControlScreen() {
         ProfilesSection()
         CategoryLimitsSection()
         TaperSection()
+        StandbySection()
 
         // ---------- Odak ----------
         Section("Odak modu")
@@ -340,7 +341,7 @@ fun SettingsScreen() {
     if (goalDlg) {
         var v by remember { mutableIntStateOf(if (s.goalMin > 0) s.goalMin else 180) }
         AlertDialog(onDismissRequest = { goalDlg = false }, title = { Text("Günlük ekran hedefi") },
-            text = { Column(horizontalAlignment = Alignment.CenterHorizontally) { Text(Fmt.dur(v * 60_000L), fontWeight = FontWeight.Black, fontSize = 30.sp); Slider(v.toFloat(), { v = (it / 15).toInt() * 15 }, valueRange = 30f..600f) } },
+            text = { Column(horizontalAlignment = Alignment.CenterHorizontally) { Text(Fmt.dur(v * 60_000L), fontWeight = FontWeight.Black, fontSize = 30.sp); Slider(v.toFloat(), { v = (it / 15).toInt() * 15 }, valueRange = 30f..780f) } },
             confirmButton = { TextButton(onClick = { Store.settings { it.copy(goalMin = v) }; goalDlg = false }) { Text("Kaydet") } },
             dismissButton = { TextButton(onClick = { Store.settings { it.copy(goalMin = 0) }; goalDlg = false }) { Text("Hedef yok") } })
     }

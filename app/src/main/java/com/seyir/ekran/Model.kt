@@ -136,6 +136,9 @@ data class Settings(
     val appLock: Boolean = false,
     val reduceMotion: Boolean = false,
     val ecoTheme: Boolean = true,
+    /** Bekleme ekranı: 0 kapalı, 1 şarjdayken, 2 her zaman */
+    val standby: Int = 1,
+    val stepGoal: Int = 8000,
 )
 
 /** Günlük sayaçlar (gün değişince rapora işlenip sıfırlanır). */
