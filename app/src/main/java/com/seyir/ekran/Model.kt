@@ -113,6 +113,8 @@ data class Settings(
     val bedtimeOn: Boolean = false,
     val bedFrom: Int = 23 * 60,
     val bedTo: Int = 7 * 60,
+    /** uyku vaktinden 30 dk önce ekranı griye çevir */
+    val grayBed: Boolean = false,
     val unlockGoal: Int = 0,
     // 2.0
     val profiles: List<Profile> = emptyList(),

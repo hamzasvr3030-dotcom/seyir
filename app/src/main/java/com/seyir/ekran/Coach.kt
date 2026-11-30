@@ -204,7 +204,9 @@ object Gray {
     /** Etkin profil gri ekran istiyorsa aç; Seyir'in açtığını profil bitince kapat. */
     fun sync(ctx: Context) {
         if (!granted(ctx)) return
-        val want = Profiles.active(ctx)?.gray == true
+        val s = Store.s
+        val bed = s.grayBed && s.bedtimeOn && now() >= Store.data.bedSnoozeUntil && Store.inWindow((s.bedFrom - 30 + 1440) % 1440, s.bedTo)
+        val want = Profiles.active(ctx)?.gray == true || bed
         val on = isOn(ctx)
         if (want && !on) { if (set(ctx, true)) Store.update { it.copy(grayByUs = true) } }
         else if (!want && on && Store.data.grayByUs) { set(ctx, false); Store.update { it.copy(grayByUs = false) } }
@@ -337,6 +339,7 @@ class RotaFocusReceiver : BroadcastReceiver() {
 /**
  * Seyir'in ekosisteme açtığı veriler (yalnızca ekosistem imzalı uygulamalar):
  *  - call("today") → screenMs, score, nightMs, unlocks, lastUse, goalMin, profile
+ *  - call("steps", "fromDay") → today, goal, streak, ok, json [{day, steps}]  (Rota adım alışkanlığı)
  *  - call("days", "from,to") → json [{day, screenMs, score, nightMs, unlocks, lastUse}]  (İz etken analizi, Rota yaşam dengesi)
  */
 class EcoProvider : ContentProvider() {
@@ -355,6 +358,15 @@ class EcoProvider : ContentProvider() {
                 val arr = JSONArray()
                 Store.data.reports.filter { it.day in a..b }.forEach { r -> arr.put(JSONObject().put("day", r.day).put("screenMs", r.screenMs).put("score", r.score).put("nightMs", r.nightMs).put("unlocks", r.unlocks).put("lastUse", r.lastUse ?: 0)) }
                 Bundle().apply { putString("json", arr.toString()) }
+            }
+            "steps" -> {
+                val from = arg?.trim()?.toLongOrNull() ?: (today() - 30)
+                val arr = JSONArray()
+                (from..today()).forEach { d -> arr.put(JSONObject().put("day", d).put("steps", Steps.of(ctx, d))) }
+                Bundle().apply {
+                    putInt("today", Steps.of(ctx, today())); putInt("goal", Store.s.stepGoal); putInt("streak", Steps.streak(ctx))
+                    putBoolean("ok", Steps.permitted(ctx) && Steps.available(ctx)); putString("json", arr.toString())
+                }
             }
             else -> null
         }

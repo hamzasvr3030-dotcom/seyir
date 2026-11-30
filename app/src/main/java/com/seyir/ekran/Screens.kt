@@ -90,6 +90,11 @@ fun ControlScreen() {
                 OutlinedButton(onClick = { timeFor = "to" }, Modifier.weight(1f)) { Text("Bitiş ${Fmt.hm(s.bedTo)}") }
             }
             Box(Modifier.padding(horizontal = 14.dp).padding(bottom = 12.dp)) { AppStrip(d.rules.filter { it.bedtime }.map { it.pkg }, "Uyku vaktinde engellenecekleri seç") { pick = Pick.BEDTIME } }
+            val ctxG = androidx.compose.ui.platform.LocalContext.current
+            Toggle(Icons.Rounded.Contrast, "Uyku vaktine doğru gri ekran",
+                if (Gray.granted(ctxG)) "Başlangıçtan 30 dk önce ekran siyah-beyaza geçer, bitişte renk döner" else "Bir kez ADB izni gerekir (Kontrol › Gri ekran)", s.grayBed, C.Indigo) { v ->
+                Store.settings { it.copy(grayBed = v) }; Gray.sync(ctxG)
+            }
         }
 
         // ---------- Limitler ----------
@@ -323,6 +328,7 @@ fun SettingsScreen() {
                 val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
                 ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Dışa aktar"))
             }
+            SettingRow(Icons.Rounded.Image, "Haftalık raporu paylaş", "Bu hafta ile geçen haftanın karşılaştırması · görsel", C.Teal) { WeekShare.share(ctx) }
             SettingRow(Icons.Rounded.DeleteSweep, "Geçmişi sil", "Raporları ve odak kayıtlarını siler; kurallar kalır", C.Red) { wipe = true }
         }
         Section("Uygulama")
