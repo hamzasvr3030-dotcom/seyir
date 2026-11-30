@@ -82,6 +82,34 @@ object Steps : SensorEventListener {
     }
 
     fun of(c: Context, day: Long) = c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getInt("d$day", 0)
+
+    /** Hedefe art arda ulaşılan gün sayısı (bugün henüz ulaşılmadıysa dünden geriye sayılır). */
+    fun streak(c: Context): Int {
+        val goal = Store.s.stepGoal.coerceAtLeast(1000)
+        var d = today(); if (of(c, d) < goal) d--
+        var n = 0
+        while (n < 400 && of(c, d) >= goal) { n++; d-- }
+        return n
+    }
+
+    /** En uzun seri (kalıcı). */
+    fun best(c: Context): Int {
+        val p = c.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val b = maxOf(p.getInt("best", 0), streak(c))
+        if (b != p.getInt("best", 0)) p.edit().putInt("best", b).apply()
+        return b
+    }
+
+    fun reachedToday(c: Context) = of(c, today()) >= Store.s.stepGoal.coerceAtLeast(1000)
+
+    /** Bildirim metni için kısa özet: "👣 4.231 · 🔥 3" */
+    fun short(c: Context): String? {
+        if (!permitted(c) || !available(c)) return null
+        val st = streak(c)
+        return "👣 " + "%,d".format(Locale("tr"), of(c, today())) + if (st > 0) " · 🔥 $st" else ""
+    }
+
+    @Volatile private var lastLive = 0L
     fun week(c: Context): List<Int> = (today() - 6..today()).map { of(c, it) }
 
     override fun onSensorChanged(e: SensorEvent) {
@@ -92,11 +120,25 @@ object Steps : SensorEventListener {
         var delta = if (last < 0) 0 else total - last
         if (delta < 0) delta = total            // telefon yeniden başlamış
         if (delta > 30_000) delta = 0           // anlamsız sıçrama
-        val n = p.getInt("d$day", 0) + delta.toInt()
+        val before = p.getInt("d$day", 0)
+        val n = before + delta.toInt()
         p.edit().putLong("last", total).putInt("d$day", n).apply {
             p.all.keys.filter { it.startsWith("d") && (it.drop(1).toLongOrNull() ?: day) < day - 60 }.forEach { remove(it) }
         }.apply()
         today = n
+        val goal = Store.s.stepGoal.coerceAtLeast(1000)
+        if (before < goal && n >= goal && p.getLong("notified", -1) != day) {
+            p.edit().putLong("notified", day).apply()
+            val st = streak(app); val best = best(app)
+            Notif.post(app, 41, Notif.ALERT, "🎉 Adım hedefine ulaştın: ${"%,d".format(Locale("tr"), n)}",
+                if (st > 1) "🔥 $st gündür serini sürdürüyorsun" + (if (st >= best) " — en uzun serin!" else " · en iyi: $best gün") else "Yeni bir seri başladı. Yarın da devam!")
+        }
+        // Canlı bildirimdeki adım sayısını en fazla dakikada bir tazele
+        val now = System.currentTimeMillis()
+        if (now - lastLive > 60_000) {
+            lastLive = now
+            runCatching { androidx.core.app.NotificationManagerCompat.from(app).notify(Notif.ID_LIVE, Notif.live(app, Store.report(day))) }
+        }
     }
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
@@ -278,6 +320,8 @@ private fun StandbyUi(act: StandbyActivity, close: () -> Unit) {
                         }
                     }
                     Text("hedef ${"%,d".format(TRL, stepGoal)}  ·  %${(steps * 100 / stepGoal).coerceAtMost(999)}", color = sub, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+                    val st = remember(steps) { Steps.streak(act) }
+                    if (st > 0) Text("🔥 $st gün seri", color = a2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
                 } else Text("Adım sayar için Seyir'i aç ve izin ver", color = sub, fontSize = 13.sp)
             }
         }

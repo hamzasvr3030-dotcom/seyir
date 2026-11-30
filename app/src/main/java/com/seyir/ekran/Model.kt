@@ -139,6 +139,7 @@ data class Settings(
     /** Bekleme ekranı: 0 kapalı, 1 şarjdayken, 2 her zaman */
     val standby: Int = 1,
     val stepGoal: Int = 8000,
+    val stepsInNotif: Boolean = true,
 )
 
 /** Günlük sayaçlar (gün değişince rapora işlenip sıfırlanır). */

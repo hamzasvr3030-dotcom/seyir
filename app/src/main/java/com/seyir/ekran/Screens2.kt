@@ -600,10 +600,21 @@ fun StandbySection() {
             ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
         } else {
             SettingRow(Icons.Rounded.DirectionsWalk, "Bugün ${"%,d".format(java.util.Locale("tr"), Steps.today)} adım", "Hedef ${"%,d".format(java.util.Locale("tr"), s.stepGoal)} · son 7 gün aşağıda", C.Lime)
+            val st = remember(Steps.today, s.stepGoal) { Steps.streak(ctx) }; val best = remember(Steps.today, s.stepGoal) { Steps.best(ctx) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(Triple("🔥 $st", "güncel seri", C.Lime), Triple("🏆 $best", "en uzun seri", C.Amber),
+                    Triple(if (Steps.reachedToday(ctx)) "✓" else "%${(Steps.today * 100 / s.stepGoal.coerceAtLeast(1)).coerceAtMost(100)}", "bugünkü hedef", C.Teal)).forEach { (v, l, c) ->
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(c.copy(alpha = 0.1f)).padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(v, color = c, fontWeight = FontWeight.Bold, fontSize = 18.sp); Text(l, color = Muted, fontSize = 11.sp)
+                    }
+                }
+            }
+            Text("Seri: adım hedefine her gün ulaştığın art arda günler. Hedefe ulaşınca bildirim gelir.", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
             Columns(Steps.week(ctx).map { it.toLong() }, (today() - 6..today()).map { Fmt.dow(it, true).take(2) }, C.Lime, 70.dp, goal = s.stepGoal.toLong())
             Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(5000, 8000, 10000, 12000).forEach { v -> Chip("%,d".format(java.util.Locale("tr"), v), s.stepGoal == v, C.Lime) { Store.settings { it.copy(stepGoal = v) } } }
             }
+            Toggle(Icons.Rounded.Notifications, "Adımları bildirimde göster", "Sürekli bildirimde 👣 adım ve 🔥 seri", s.stepsInNotif, C.Lime) { v -> Store.settings { it.copy(stepsInNotif = v) } }
         }
     }
 }

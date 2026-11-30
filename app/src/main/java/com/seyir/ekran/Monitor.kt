@@ -65,7 +65,8 @@ object Notif {
         val prof = runCatching { Profiles.active(ctx) }.getOrNull()
         val title = if (Store.focusActive) "🎯 Odak modu · ${((Store.data.focusUntil - now()) / 60_000 + 1)} dk kaldı"
             else if (r == null) "Seyir izliyor" else "Bugün ${Fmt.dur(r.screenMs)}" + if (g > 0) " · ${if (r.screenMs <= g * 60_000L) Fmt.dur(g * 60_000L - r.screenMs) + " kaldı" else "hedef aşıldı"}" else ""
-        val text = r?.let { (if (it.score >= 0) "Odak puanı ${it.score} · " else "") + "${it.unlocks} kilit açma" + (prof?.let { p -> " · ${p.emoji} ${p.name}" } ?: "") } ?: "Ekran kapandığında günün analizi yazılır"
+        val steps = runCatching { if (s.stepsInNotif) Steps.short(ctx) else null }.getOrNull()
+        val text = (r?.let { (if (it.score >= 0) "Odak puanı ${it.score} · " else "") + "${it.unlocks} kilit açma" + (prof?.let { p -> " · ${p.emoji} ${p.name}" } ?: "") } ?: "Ekran kapandığında günün analizi yazılır") + (steps?.let { " · $it" } ?: "")
         return NotificationCompat.Builder(ctx, LIVE).setSmallIcon(R.drawable.ic_notif).setContentTitle(title).setContentText(text)
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).setShowWhen(false).setContentIntent(openApp(ctx))
             .setPriority(NotificationCompat.PRIORITY_MIN).setColor(0xFF2DD4BF.toInt()).build()
