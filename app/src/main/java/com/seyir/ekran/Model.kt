@@ -76,6 +76,9 @@ data class AppRule(
     val openLimit: Int = 0,
 ) { val empty get() = limitMin == 0 && !pause && !focus && !bedtime && openLimit == 0 }
 
+/** Açık Defter'in gönderdiği çalışma bloğu (epoch ms). */
+@Serializable data class PlanBlock(val start: Long, val end: Long, val title: String)
+
 @Serializable data class FocusLog(val start: Long, val planned: Int, val actual: Int, val blocked: Int, val source: String = "")
 
 /** Bağlama duyarlı profil: saat, gün ve Wi-Fi ağına göre kendiliğinden devreye girer. */
@@ -141,6 +144,8 @@ data class Settings(
     /** Bekleme ekranı: 0 kapalı, 1 şarjdayken, 2 her zaman */
     val standby: Int = 1,
     val stepGoal: Int = 8000,
+    /** Açık Defter'deki çalışma bloklarında odak modunu kendiliğinden başlat. */
+    val studyFocus: Boolean = true,
     val stepsInNotif: Boolean = true,
 )
 
@@ -177,6 +182,9 @@ data class SeyirData(
     val grayByUs: Boolean = false,
     /** paket → ertelenmiş duraklama bitişi */
     val pauseSnooze: Map<String, Long> = emptyMap(),
+    /** Açık Defter çalışma planı (yaklaşan bloklar) ve odağı başlatılmış blokların başlangıçları. */
+    val studyPlan: List<PlanBlock> = emptyList(),
+    val studyStarted: List<Long> = emptyList(),
 )
 
 val SJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
@@ -248,6 +256,17 @@ object Store {
         if (d.focusStart == 0L) return@update d
         val actual = ((minOf(now(), d.focusUntil) - d.focusStart) / 60_000).toInt().coerceAtLeast(0)
         d.copy(focusUntil = 0, focusStart = 0, focusSource = "", focusLogs = (d.focusLogs + FocusLog(d.focusStart, d.focusPlanned, actual, d.focusBlocked, d.focusSource)).takeLast(500))
+    }
+
+    /** Şu an bir çalışma bloğundaysa ve odak yoksa odağı başlatır. Başlattıysa bloğu döner. */
+    fun studyTick(): PlanBlock? {
+        if (!s.studyFocus || focusActive) return null
+        val t = now()
+        val b = data.studyPlan.firstOrNull { t >= it.start && t < it.end - 60_000 && it.start !in data.studyStarted } ?: return null
+        val min = ((b.end - t) / 60_000).toInt().coerceAtLeast(1)
+        update { it.copy(focusStart = t, focusUntil = b.end, focusPlanned = min, focusBlocked = 0, focusSource = "Açık Defter · ${b.title}",
+            studyStarted = (it.studyStarted + b.start).takeLast(300)) }
+        return b
     }
 
     fun inWindow(from: Int, to: Int, m: Int = minuteOfDay()) = if (from <= to) m in from until to else m >= from || m < to

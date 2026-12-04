@@ -36,6 +36,7 @@ object KasaSdk {
     val TRUSTED = setOf(
         "fd10fa2dfcacab2cb4c5c4eeaf36b03e08f5ec2f57815b750ba097d14c21a4fb", // ortak anahtar
         "808c01b59a1feee65e5272b51f89a00b69700b3fadded0c1239dd398a9ab1667", // Nüsha anahtarı
+        "36f5653b260019e746e4d2e061538bb6d1216e4414b95038f35e2e8781ae12b1", // Açık Defter anahtarı
     )
 
     internal var backupFn: ((OutputStream) -> Unit)? = null

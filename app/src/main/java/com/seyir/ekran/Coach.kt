@@ -340,6 +340,8 @@ class RotaFocusReceiver : BroadcastReceiver() {
  * Seyir'in ekosisteme açtığı veriler (yalnızca ekosistem imzalı uygulamalar):
  *  - call("today") → screenMs, score, nightMs, unlocks, lastUse, goalMin, profile
  *  - call("steps", "fromDay") → today, goal, streak, ok, json [{day, steps}]  (Rota adım alışkanlığı)
+ *  - call("plan", extras json [{start,end,title}]) → count  (Açık Defter çalışma blokları → odak modu)
+ *  - call("focusLog", "fromMs,toMs") → json [{start, planned, actual, source}]  (Açık Defter: blok yapıldı mı)
  *  - call("days", "from,to") → json [{day, screenMs, score, nightMs, unlocks, lastUse}]  (İz etken analizi, Rota yaşam dengesi)
  */
 class EcoProvider : ContentProvider() {
@@ -357,6 +359,22 @@ class EcoProvider : ContentProvider() {
                 val (a, b) = arg?.split(',')?.mapNotNull { it.trim().toLongOrNull() }?.let { (it.getOrNull(0) ?: today() - 30) to (it.getOrNull(1) ?: today()) } ?: (today() - 30 to today())
                 val arr = JSONArray()
                 Store.data.reports.filter { it.day in a..b }.forEach { r -> arr.put(JSONObject().put("day", r.day).put("screenMs", r.screenMs).put("score", r.score).put("nightMs", r.nightMs).put("unlocks", r.unlocks).put("lastUse", r.lastUse ?: 0)) }
+                Bundle().apply { putString("json", arr.toString()) }
+            }
+            "plan" -> {
+                val arr = JSONArray(extras?.getString("json") ?: "[]")
+                val t = System.currentTimeMillis()
+                val list = (0 until arr.length()).map { arr.getJSONObject(it) }.map { PlanBlock(it.getLong("start"), it.getLong("end"), it.optString("title").take(80)) }
+                    .filter { it.end > t && it.end > it.start }.sortedBy { it.start }.take(400)
+                Store.update { it.copy(studyPlan = list) }
+                Bundle().apply { putInt("count", list.size); putBoolean("on", Store.s.studyFocus); putBoolean("apps", Store.data.rules.any { r -> r.focus }) }
+            }
+            "focusLog" -> {
+                val (a, b) = arg?.split(',')?.mapNotNull { it.trim().toLongOrNull() }?.let { (it.getOrNull(0) ?: 0L) to (it.getOrNull(1) ?: Long.MAX_VALUE) } ?: (0L to Long.MAX_VALUE)
+                val arr = JSONArray()
+                val d = Store.data
+                (d.focusLogs + listOfNotNull(if (d.focusStart > 0) FocusLog(d.focusStart, d.focusPlanned, ((minOf(System.currentTimeMillis(), d.focusUntil) - d.focusStart) / 60_000).toInt(), d.focusBlocked, d.focusSource) else null))
+                    .filter { it.start in a..b }.forEach { arr.put(JSONObject().put("start", it.start).put("planned", it.planned).put("actual", it.actual).put("source", it.source)) }
                 Bundle().apply { putString("json", arr.toString()) }
             }
             "steps" -> {

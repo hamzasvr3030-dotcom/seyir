@@ -77,6 +77,10 @@ fun ControlScreen() {
                 if (tot > 0) Text("Toplam odak: ${Fmt.dur(tot * 60_000L)} · ${d.focusLogs.size} oturum", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
             }
             AppStrip(focusApps.map { it.pkg }, "Engellenecek uygulama seç") { pick = Pick.FOCUS }
+            val next = d.studyPlan.firstOrNull { it.end > nowMs }
+            Toggle(Icons.Rounded.School, "Açık Defter çalışma bloklarında otomatik odak",
+                if (next != null) "Sıradaki: ${next.title} · ${java.time.Instant.ofEpochMilli(next.start).atZone(java.time.ZoneId.systemDefault()).let { "%02d.%02d %s".format(it.dayOfMonth, it.monthValue, Fmt.time(next.start)) }}" else "Açık Defter'den plan gelmedi (Açık Defter'i bir kez aç)",
+                s.studyFocus, C.Indigo) { v -> Store.settings { it.copy(studyFocus = v) }; if (v && focusApps.isEmpty()) pick = Pick.FOCUS }
         }
 
         // ---------- Uyku vakti ----------

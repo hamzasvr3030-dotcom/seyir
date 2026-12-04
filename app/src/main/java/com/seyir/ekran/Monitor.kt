@@ -200,6 +200,9 @@ object Guard {
     fun used(ctx: Context, pkg: String) = Analyzer.todayUse(ctx)[pkg] ?: 0L
 
     fun tick(ctx: Context) {
+        Store.studyTick()?.let { b ->
+            if (Store.data.rules.any { it.focus }) Notif.post(ctx, Notif.ID_BREAK, Notif.ALERT, "Çalışma zamanı 📚 ${b.title}", "Odak modu ${Fmt.time(b.end)}'e kadar açık; dikkat dağıtan uygulamalar kilitli.", 2)
+        }
         val pkg = poll(ctx) ?: return
         if (pkg == ctx.packageName) return
         if (Apps.ignored(ctx, pkg)) { pass = null; return }
