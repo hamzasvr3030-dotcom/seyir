@@ -36,6 +36,8 @@ import java.time.ZoneId
 class SeyirApp : Application() {
     override fun onCreate() {
         super.onCreate(); Store.init(this); Notif.channels(this)
+        kopru.sync.Kopru.init(this) { listOf(KopruSeyir(this)) }
+        kopru.sync.Kopru.poke(this, 30_000)
         // Kasa SDK: çökme raporu, açılış testi ve şifreli veri yedeği
         kasa.sdk.KasaSdk.init(this,
             backup = { out -> out.write(Store.export().toByteArray()) },

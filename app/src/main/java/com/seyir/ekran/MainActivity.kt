@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        kopru.sync.Kopru.poke(this, 2000)
         // Adım sayar: izni bir kez iste
         if (android.os.Build.VERSION.SDK_INT >= 29 && !Steps.permitted(this) && Steps.available(this) &&
             !getSharedPreferences("ui", MODE_PRIVATE).getBoolean("askedSteps", false)) {

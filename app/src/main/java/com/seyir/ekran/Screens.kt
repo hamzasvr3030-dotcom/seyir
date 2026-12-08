@@ -317,6 +317,8 @@ fun SettingsScreen() {
             SettingRow(Icons.Rounded.Movie, "Kadraj izleme süresi", if (Eco.installed(ctx, Eco.KADRAJ)) "Video izleme eğlence ve ders olarak ayrışır" else "Kadraj yüklü değil", C.Pink)
             SettingRow(Icons.Rounded.Shield, "Kasa", if (kasa.sdk.KasaSdk.kasaInstalled(ctx)) "Şifreli yedek ve çökme raporu Kasa üzerinden" else "Kasa yüklü değil", C.Teal)
         }
+        Section("Köprü · Claude")
+        kopru.sync.KopruCard("Yalnızca gönderilir (Claude okur): son 120 günün günlük özeti — ekran süresi, kilit açma, odak dakikası ve en çok kullanılan 5 uygulama. Saat saat kullanım, oturumlar, bildirimler ve kurallar telefonda kalır. Uygulama açıldığında eşitlenir.")
         Section("Analiz")
         Card(pad = 0.dp) {
             Toggle(Icons.Rounded.Summarize, "Günlük analiz bildirimi", "Her gün ${Fmt.hm(s.reportAt)} ve sabah dünün özeti", s.reportNotif) { v -> Store.settings { it.copy(reportNotif = v) }; Reports.scheduleDaily(ctx) }
