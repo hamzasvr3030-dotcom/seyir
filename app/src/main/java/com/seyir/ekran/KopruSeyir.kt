@@ -33,3 +33,23 @@ class KopruSeyir(private val ctx: Context) : Table {
 
     override suspend fun apply(rows: List<JSONObject>) {}
 }
+
+/** Seyir odak oturumları → Köprü (yalnızca gönderim): Claude "bu hafta kaç saat odaklandım" diyebilsin. */
+class KopruSeyirFocus : Table {
+    override val path = "seyir/focus"
+    override val pushOnly = true
+    override val sendDeletes = false   // telefonda en fazla 500 oturum tutulur; eskiler sunucuda kalır
+
+    override suspend fun local(): List<JSONObject> {
+        val zone = java.time.ZoneId.systemDefault()
+        return Store.data.focusLogs.filter { it.start > 0 && it.actual > 0 }.map { f ->
+            val end = f.start + f.actual * 60_000L
+            JSONObject().put("id", "f-${f.start}").put("created", f.start).put("updated", end)
+                .put("day", java.time.Instant.ofEpochMilli(f.start).atZone(zone).toLocalDate().toString())
+                .put("start", f.start).put("planned", f.planned).put("actual", f.actual).put("blocked", f.blocked)
+                .put("kind", f.source.take(40)).put("source", "seyir")
+        }
+    }
+
+    override suspend fun apply(rows: List<JSONObject>) {}
+}

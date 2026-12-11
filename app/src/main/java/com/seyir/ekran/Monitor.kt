@@ -36,7 +36,7 @@ import java.time.ZoneId
 class SeyirApp : Application() {
     override fun onCreate() {
         super.onCreate(); Store.init(this); Notif.channels(this)
-        kopru.sync.Kopru.init(this) { listOf(KopruSeyir(this)) }
+        kopru.sync.Kopru.init(this) { listOf(KopruSeyir(this), KopruSeyirFocus()) }
         kopru.sync.Kopru.poke(this, 30_000)
         // Kasa SDK: çökme raporu, açılış testi ve şifreli veri yedeği
         kasa.sdk.KasaSdk.init(this,
@@ -149,6 +149,7 @@ class ReportReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.Default).launch {
             try {
                 Reports.rollDay(ctx)
+                runCatching { kopru.sync.Kopru.daily(ctx) }
                 Reports.refresh(ctx)?.let { r -> Notif.post(ctx, Notif.ID_REPORT, Notif.REPORT, "Günün analizi · ${Fmt.dur(r.screenMs)}", r.text, 1, r.day) }
                 Reports.scheduleDaily(ctx)
             } finally { p.finish() }
@@ -265,6 +266,8 @@ class MonitorService : Service() {
             var n = 0
             while (isActive) {
                 if (screenOn && hasUsageAccess(this@MonitorService)) runCatching { Guard.tick(this@MonitorService) }
+                // günde bir kez arka planda Köprü eşitlemesi (son başarılıdan 20 saat geçtiyse)
+                runCatching { kopru.sync.Kopru.daily(this@MonitorService) }
                 if (screenOn && ++n % 40 == 0) { runCatching { updateLive(Reports.refresh(this@MonitorService)) }; runCatching { Gray.sync(this@MonitorService) } } // ~1 dk
                 delay(1500)
             }
